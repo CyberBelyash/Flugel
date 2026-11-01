@@ -9,12 +9,12 @@ import time
 from tasks import task_alpha, task_beta, task_gamma, task_delta
 
 
+
 def main():
     print(f"[main] pid={os.getpid()}, starting 4 tasks", flush=True)
     t0 = time.time()
 
-    # Запускаем все 4 — мгновенно, каждый в своём процессе
-    handles = [
+    tasks = [
         task_alpha("A0"),
         task_alpha("A1"),
         task_alpha("A2"),
@@ -27,19 +27,20 @@ def main():
         task_gamma("C"),
         task_delta("D"),
     ]
+    
+    task_ids = [t[1] for t in tasks]
 
     print(f"[main] all submitted in {time.time() - t0:.3f}s, "
           f"waiting for results...", flush=True)
-
-    # Собираем результаты
-    for h in handles:
-        try:
-            value = h.result(timeout=30)
-            print(f"[main] {h.task_id} -> {value} "
-                  f"(took {h.duration:.2f}s)", flush=True)
-        except Exception as e:
-            print(f"[main] {h.task_id} FAILED: {e}", flush=True)
-
+    
+    while not DEFAULT_MANAGER.is_done(task_ids):
+        print("Некоторые задачи еще выполняются...")
+        time.sleep(0.5)
+    
+    print(DEFAULT_MANAGER.get_results(task_ids))
+    
+    print(DEFAULT_MANAGER.cleanup())
+            
     total = time.time() - t0
     print(f"[main] all done in {total:.2f}s", flush=True)
 

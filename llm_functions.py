@@ -18,7 +18,7 @@ def llm_message(system_prompt, user_prompt):
         "Content-Type": "application/json",
     },
     data=json.dumps({
-        "model": "cohere/north-mini-code:free",
+        "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
         "messages": [
             {
             "role": "user",

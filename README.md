@@ -5,7 +5,29 @@ Flugel is an user support system based on a text‑generative model for their da
 Этот модуль позволяет взамодействовать как с локальной(ещё не реализовано) так и с OpenRouter моделью по средствам вызова нативной функции llm_functions.llm_message(...). Данная функция принимает на вход системный и пользовательский промпт.
 
 # Examle of usage
-...
+```bash
+tasks = [llm_message(
+            system_prompt="Напиши текст длинной в 100 слов",
+            user_prompt=f"Тема: {thems[i]}"
+        ) for i in range(len(thems))]
+    
+    task_ids = [t[1] for t in tasks]
+    
+    while not DEFAULT_MANAGER.is_done(task_ids):
+        print("Некоторые задачи еще выполняются...")
+        time.sleep(0.5)
+    
+    for t in tasks:
+        try:
+            value = DEFAULT_MANAGER.get_result(task_id=t[1], timeout=70)
+            print(f"[main] {t[1]} -> {value} ", flush=True)
+        except Exception as e:
+            print(f"[main] {t[1]} FAILED: {e}", flush=True)
+    
+    # print(DEFAULT_MANAGER.get_results(task_ids))
+    
+    print(DEFAULT_MANAGER.cleanup())
+```
 
 # Output example
 ```bash

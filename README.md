@@ -3,5 +3,6 @@ Flugel is an user support system based on a text‑generative model for their da
 
 # Quick start
 Dowmload python >= 3.10 and run
-'''main.py
+'''bash
+main.py
 '''

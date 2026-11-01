@@ -19,18 +19,27 @@ if __name__ == "__main__":
     
     t0 = time.time()
     
-    thems_handle = [llm_message(
+    tasks = [llm_message(
             system_prompt="Напиши текст длинной в 100 слов",
             user_prompt=f"Тема: {thems[i]}"
         ) for i in range(len(thems))]
     
-    for h in thems_handle:
+    task_ids = [t[1] for t in tasks]
+    
+    while not DEFAULT_MANAGER.is_done(task_ids):
+        print("Некоторые задачи еще выполняются...")
+        time.sleep(0.5)
+    
+    for t in tasks:
         try:
-            value = h.result(timeout=50)
-            print(f"[main] {h.task_id} -> {value[0]} "
-                  f"(took {h.duration:.2f}s)", flush=True)
+            value = DEFAULT_MANAGER.get_result(task_id=t[1], timeout=70)
+            print(f"[main] {t[1]} -> {value} ", flush=True)
         except Exception as e:
-            print(f"[main] {h.task_id} FAILED: {e}", flush=True)
+            print(f"[main] {t[1]} FAILED: {e}", flush=True)
+    
+    # print(DEFAULT_MANAGER.get_results(task_ids))
+    
+    print(DEFAULT_MANAGER.cleanup())
 
     total = time.time() - t0
     print(f"[main] all done in {total:.2f}s", flush=True)

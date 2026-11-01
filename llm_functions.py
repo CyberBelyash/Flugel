@@ -31,6 +31,9 @@ def llm_message(system_prompt, user_prompt):
 
     # Extract the assistant message with reasoning_details
     response = response.json()
-    response = response['choices'][0]['message']
+    try:
+        response = response['choices'][0]['message']
+    except (KeyError, IndexError):
+        response = {"content": f"{response}", "reasoning_details": None}
 
     return response['content'], response.get('reasoning_details', None)

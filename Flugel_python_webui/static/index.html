@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eef2ef">
+  <title>Flugel | Личный помощник</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Главная навигация">
+      <a class="brand" href="/" aria-label="Flugel, на главную">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name">flugel<span>.</span></span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Разделы">
+        <button class="nav-button is-active" type="button" data-view="dialogue" aria-current="page" title="Диалог">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg>
+          <span>Диалог</span>
+        </button>
+        <button class="nav-button" type="button" data-view="applications" title="Приложения">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+          <span>Приложения</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="sidebar-status-dot" id="sidebar-status-dot"></span>
+        <span id="sidebar-status-label">Проверка сервисов</span>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <p class="topbar-kicker">ЛИЧНАЯ СРЕДА</p>
+          <h1 id="page-title">Диалог</h1>
+        </div>
+        <div class="topbar-tools">
+          <button class="icon-button" id="new-chat" type="button" title="Новый чат" aria-label="Создать новый чат">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <div class="system-pill" id="system-pill" aria-live="polite">
+            <span class="status-light" id="system-light"></span>
+            <span id="system-label">Проверка связи</span>
+          </div>
+          <button class="icon-button" id="refresh-status" type="button" title="Обновить статус" aria-label="Обновить статус сервисов">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.7 9a7 7 0 0 1 11.8-2L20 12M4 12l2.5 5a7 7 0 0 0 11.8-2"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="view dialogue-view is-visible" id="view-dialogue" aria-label="Диалог с Flugel">
+        <div class="chat-column">
+          <div class="conversation-toolbar">
+            <div class="assistant-identity">
+              <span class="assistant-glyph" aria-hidden="true"><span></span><span></span><span></span></span>
+              <div><strong>Flugel</strong><small>голосовой помощник</small></div>
+            </div>
+            <button class="icon-button voice-toggle" id="voice-toggle" type="button" aria-pressed="false" title="Озвучивать ответы" aria-label="Озвучивать ответы">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></svg>
+            </button>
+          </div>
+
+          <div class="messages" id="messages" aria-live="polite" aria-relevant="additions text">
+            <div class="welcome-block" id="welcome-block">
+              <div class="sound-field" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <p class="welcome-overline">FLUGEL / ГОТОВ К РАБОТЕ</p>
+              <h2>Добрый день.</h2>
+              <p class="welcome-caption">Чем займёмся?</p>
+              <div class="suggestions" aria-label="Быстрые запросы">
+                <button type="button" data-prompt="Составь короткий план на день">План на день <span>↗</span></button>
+                <button type="button" data-prompt="Объясни простыми словами, как работает векторная база данных">Объяснить тему <span>↗</span></button>
+                <button type="button" data-prompt="Составь список дел на эту неделю">Список дел <span>↗</span></button>
+              </div>
+            </div>
+          </div>
+
+          <form class="composer" id="chat-form">
+            <div class="composer-row">
+              <textarea id="message-input" rows="1" maxlength="10000" placeholder="Напишите Flugel…" aria-label="Сообщение для Flugel"></textarea>
+              <div class="composer-actions">
+                <button class="icon-button mic-button" id="mic-button" type="button" title="Голосовой ввод" aria-label="Голосовой ввод">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+                </button>
+                <button class="send-button" id="send-button" type="submit" title="Отправить" aria-label="Отправить сообщение">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="composer-footer"><span id="composer-status">Готов принимать запросы</span><span>FLUGEL ASSISTANT</span></div>
+          </form>
+        </div>
+
+        <aside class="right-rail">
+          <section class="rail-section service-section">
+            <div class="section-heading"><div><p class="section-overline">СИСТЕМА</p><h2>Сервисы</h2></div><span class="section-count" id="service-count">— / 5</span></div>
+            <ul class="service-list" id="service-list"></ul>
+          </section>
+          <section class="rail-section app-preview-section">
+            <div class="section-heading"><div><p class="section-overline">ALLOWLIST</p><h2>Приложения</h2></div><button class="text-action" type="button" data-view="applications">Все <span>↗</span></button></div>
+            <div class="app-list compact" id="app-preview-list"><p class="muted-copy">Загрузка списка…</p></div>
+            <p class="apps-feedback preview-feedback" id="preview-feedback" role="status" aria-live="polite"></p>
+          </section>
+          <div class="rail-note"><span class="note-mark"></span><p>Все действия выполняются в локальной среде.</p></div>
+        </aside>
+      </section>
+
+      <section class="view applications-view" id="view-applications" aria-label="Разрешённые приложения" hidden>
+        <div class="apps-header">
+          <div><p class="section-overline">FLUGEL / EXECUTOR</p><h2>Разрешённые приложения</h2></div>
+          <span class="section-count" id="apps-count">0 приложений</span>
+        </div>
+        <div class="apps-grid" id="apps-grid"><p class="muted-copy">Загрузка списка…</p></div>
+        <p class="apps-feedback" id="apps-feedback" role="status" aria-live="polite"></p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

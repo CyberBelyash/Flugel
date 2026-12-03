@@ -1,0 +1,1 @@
+"""Allowlist-protected Windows application executor service."""

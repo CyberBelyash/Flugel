@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "applications": [
+    {
+      "name": "Блокнот",
+      "executables": ["notepad.exe", "notepad"],
+      "paths": ["C:\\Windows\\System32\\notepad.exe"],
+      "enabled": true
+    },
+    {
+      "name": "Калькулятор",
+      "executables": ["calc.exe"],
+      "paths": ["C:\\Windows\\System32\\calc.exe"],
+      "enabled": true
+    },
+    {
+      "name": "Запрещенное_Приложение",
+      "executables": ["virus.exe"],
+      "paths": [],
+      "enabled": false
+    }
+  ]
+}

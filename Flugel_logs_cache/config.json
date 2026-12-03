@@ -1,0 +1,14 @@
+{
+  "logging": {
+    "level": "INFO",
+    "log_dir": "logs",
+    "log_file": "jarvis.log",
+    "console": true,
+    "file": true
+  },
+  "cache": {
+    "max_size": 1000,
+    "default_ttl": 3600,
+    "persist_path": "data/cache.json"
+  }
+}

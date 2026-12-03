@@ -1,0 +1,41 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python bytecode and packaging
+__pycache__/
+*.py[cod]
+*.pyd
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# IDE and editor state
+.idea/
+.vscode/
+
+# Runtime logs
+*.log
+**/logs/
+
+# Generated model and vector database data
+**/chroma_db/
+**/test_chroma/
+*.sqlite3
+*.db
+
+# Persistent LLM response cache (keep application config apps.json tracked)
+Flugel_logs_cache/data/llm_cache.json

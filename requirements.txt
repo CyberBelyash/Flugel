@@ -5,9 +5,12 @@ python-dotenv
 # HTTP services
 fastapi
 uvicorn[standard]
+python-multipart
+edge-tts
 
 # File, web, Redis, and vector database modules
 pydantic>=2.0
+numpy
 httpx
 trafilatura
 ddgs

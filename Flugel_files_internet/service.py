@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.bootstrap import build_jarvis_core
 
@@ -11,7 +11,8 @@ from core.bootstrap import build_jarvis_core
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.registry = await build_jarvis_core(
-        search_provider=os.getenv("FLUGEL_WEB_SEARCH_PROVIDER", "ddgs")
+        search_provider=os.getenv("FLUGEL_WEB_SEARCH_PROVIDER", "ddgs"),
+        workspace_root=os.getenv("FLUGEL_WORKSPACE_ROOT"),
     )
     try:
         yield
@@ -28,6 +29,15 @@ class WebSearchRequest(BaseModel):
     query: str
 
 
+class FileSearchRequest(BaseModel):
+    query: str = Field(min_length=1)
+    k: int = Field(default=5, ge=1, le=10)
+
+
+class WorkspaceUsageRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list, max_length=100)
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "flugel-files-internet"}
@@ -42,6 +52,15 @@ def get_tools(request: Request) -> dict[str, list[dict[str, Any]]]:
             for schema in schemas
         ]
     }
+
+
+@app.post("/file/search")
+async def file_search(request: Request, body: FileSearchRequest) -> dict[str, Any]:
+    result = await request.app.state.registry.execute(
+        "file_search",
+        {"query": body.query, "k": body.k},
+    )
+    return result.model_dump()
 
 
 @app.post("/file")
@@ -63,3 +82,22 @@ async def web_search(request: Request, body: WebSearchRequest) -> dict[str, Any]
 async def memory_operation(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     result = await request.app.state.registry.execute("memory", params)
     return result.model_dump()
+
+
+@app.get("/workspace/points")
+def workspace_points(request: Request) -> dict[str, Any]:
+    file_index = request.app.state.registry.file_index
+    if file_index is None:
+        return {"total": 0, "used_count": 0, "points": []}
+    return file_index.visualization()
+
+
+@app.post("/workspace/usage")
+def mark_workspace_usage(
+    request: Request,
+    body: WorkspaceUsageRequest,
+) -> dict[str, int]:
+    file_index = request.app.state.registry.file_index
+    if file_index is None:
+        return {"used_count": 0}
+    return {"used_count": file_index.mark_last_used_paths(body.paths)}

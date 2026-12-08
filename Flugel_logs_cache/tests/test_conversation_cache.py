@@ -1,6 +1,8 @@
 import asyncio
+import io
 
 import service
+from starlette.datastructures import UploadFile
 
 
 class MemoryCache:
@@ -94,3 +96,32 @@ def test_archive_saves_full_conversation_without_expiration(monkeypatch):
     assert cache.saved is True
     assert cache_key == "conversation:chat-123"
     assert archive["transcript"] == "user: Make a plan\n\nassistant: Here is a plan"
+
+
+def test_transcription_cache_miss_calls_llm_api_and_saves_text(monkeypatch):
+    cache = MemoryCache()
+    monkeypatch.setattr(service.app.state, "llm_cache", cache, raising=False)
+    monkeypatch.setattr(service, "LLM_URL", "http://llm-api")
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"text": "recognised speech"}
+
+    class FakeClient:
+        async def post(self, url, files, timeout):
+            assert url == "http://llm-api/transcribe"
+            assert files["file"][1] == b"fake mp3 data"
+            return FakeResponse()
+
+    monkeypatch.setattr(service.app.state, "http_client", FakeClient(), raising=False)
+    upload = UploadFile(filename="prompt.mp3", file=io.BytesIO(b"fake mp3 data"))
+
+    result = asyncio.run(service.transcribe_audio(upload))
+
+    assert result == {"text": "recognised speech", "cached": False}
+    cache_key, cached_text, _ = cache.last_set
+    assert cache_key.startswith("transcription:")
+    assert cached_text == "recognised speech"
+    assert cache.saved

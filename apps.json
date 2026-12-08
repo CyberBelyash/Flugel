@@ -14,6 +14,18 @@
       "enabled": true
     },
     {
+        "name": "VSCode",
+        "executables": ["Code.exe", "code"],
+        "paths": ["C:\\Users\\magika\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"],
+        "enabled": true
+    },
+    {
+      "name": "Google Chrome",
+      "executables": ["chrome.exe", "chrome"],
+      "paths": ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"],
+      "enabled": true
+    },
+    {
       "name": "Запрещенное_Приложение",
       "executables": ["virus.exe"],
       "paths": [],

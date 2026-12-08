@@ -62,3 +62,45 @@ def llm_completion(messages, tools):
     if not isinstance(message, dict):
         raise ValueError("OpenRouter returned an invalid assistant message")
     return message
+
+
+@isolated_process
+def llm_transcribe(audio_base64, audio_format="mp3"):
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENROUTER_API_KEY is not configured")
+
+    response = requests.post(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": os.getenv("FLUGEL_STT_MODEL", "google/gemma-3n-e2b-it:free"),
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": audio_base64,
+                            "format": audio_format,
+                        },
+                    },
+                    {
+                        "type": "text",
+                        "text": "Точно транскрибируй речь из аудио. Сохрани язык оригинала. "
+                        "Верни только распознанный текст, без пояснений и оформления.",
+                    },
+                ],
+            }],
+        },
+        timeout=(10, 180),
+    )
+    response.raise_for_status()
+    message = response.json()["choices"][0]["message"]
+    transcript = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(transcript, str) or not transcript.strip():
+        raise ValueError("Google Gemma returned an empty transcription")
+    return transcript.strip()

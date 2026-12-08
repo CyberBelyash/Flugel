@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from core.cache import TTLCache
@@ -16,6 +16,7 @@ from core.whitelist import WhitelistStore
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SERVICE_ROOT = Path(__file__).resolve().parent
 LLM_URL = os.getenv("FLUGEL_LLM_URL", "http://127.0.0.1:8006").rstrip("/")
+MAX_AUDIO_BYTES = 15 * 1024 * 1024
 
 
 def _completion_cache_key(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> str:
@@ -181,6 +182,51 @@ async def completion(request: CompletionRequest) -> dict[str, Any]:
     app.state.llm_cache.set(cache_key, message)
     app.state.llm_cache.save()
     return {"message": message, "cached": False}
+
+
+@app.post("/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
+    filename = Path(file.filename or "").name
+    if Path(filename).suffix.casefold() != ".mp3":
+        raise HTTPException(status_code=415, detail="Upload an MP3 file")
+
+    audio = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="MP3 file exceeds the 15 MB limit")
+    if not audio:
+        raise HTTPException(status_code=422, detail="MP3 file is empty")
+
+    cache_key = "transcription:" + hashlib.sha256(audio).hexdigest()
+    cached_text = app.state.llm_cache.get(cache_key)
+    if cached_text is not None:
+        return {"text": cached_text, "cached": True}
+
+    try:
+        response = await app.state.http_client.post(
+            f"{LLM_URL}/transcribe",
+            files={"file": (filename, audio, "audio/mpeg")},
+            timeout=190.0,
+        )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Audio transcription timed out") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="Flugel LLM service is unavailable") from exc
+
+    try:
+        response_data = response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Flugel LLM returned a non-JSON transcription") from exc
+    if response.status_code >= 400:
+        detail = response_data.get("detail") if isinstance(response_data, dict) else None
+        raise HTTPException(status_code=response.status_code, detail=detail or "Transcription failed")
+
+    transcript = response_data.get("text") if isinstance(response_data, dict) else None
+    if not isinstance(transcript, str) or not transcript.strip():
+        raise HTTPException(status_code=502, detail="Flugel LLM returned an empty transcription")
+
+    app.state.llm_cache.set(cache_key, transcript)
+    app.state.llm_cache.save()
+    return {"text": transcript, "cached": False}
 
 
 @app.post("/conversations/archive")

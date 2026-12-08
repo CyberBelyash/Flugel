@@ -28,6 +28,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
           <span>Приложения</span>
         </button>
+        <button class="nav-button" type="button" data-view="documents" title="База документов">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/><path d="M4 8c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+          <span>База документов</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -88,6 +92,10 @@
             <div class="composer-row">
               <textarea id="message-input" rows="1" maxlength="10000" placeholder="Напишите Flugel…" aria-label="Сообщение для Flugel"></textarea>
               <div class="composer-actions">
+                <button class="icon-button audio-file-button" id="audio-file-button" type="button" title="Загрузить MP3" aria-label="Загрузить MP3 для распознавания">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+                </button>
+                <input id="audio-file-input" type="file" accept=".mp3,audio/mpeg" hidden>
                 <button class="icon-button mic-button" id="mic-button" type="button" title="Голосовой ввод" aria-label="Голосовой ввод">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
                 </button>
@@ -117,10 +125,47 @@
       <section class="view applications-view" id="view-applications" aria-label="Разрешённые приложения" hidden>
         <div class="apps-header">
           <div><p class="section-overline">FLUGEL / EXECUTOR</p><h2>Разрешённые приложения</h2></div>
-          <span class="section-count" id="apps-count">0 приложений</span>
+          <div class="apps-header-actions">
+            <input id="app-filter" type="search" placeholder="Найти приложение" aria-label="Фильтр приложений">
+            <span class="section-count" id="apps-count">0 приложений</span>
+          </div>
         </div>
         <div class="apps-grid" id="apps-grid"><p class="muted-copy">Загрузка списка…</p></div>
         <p class="apps-feedback" id="apps-feedback" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="view documents-view" id="view-documents" aria-label="Векторная база документов" hidden>
+        <div class="documents-header">
+          <div>
+            <p class="section-overline">WORKSPACE / CHROMA</p>
+            <h2>База документов</h2>
+            <p class="documents-description" id="documents-workspace">Файлы текущей рабочей папки</p>
+          </div>
+          <button class="icon-button" id="refresh-documents" type="button" title="Обновить точки" aria-label="Обновить базу документов">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.7 9a7 7 0 0 1 11.8-2L20 12M4 12l2.5 5a7 7 0 0 0 11.8-2"/></svg>
+          </button>
+        </div>
+        <div class="documents-toolbar">
+          <span class="section-count" id="documents-count">Загрузка индекса…</span>
+          <div class="documents-legend" aria-label="Обозначения цветов точек">
+            <span><i class="legend-dot is-used"></i>Использован в последнем запросе</span>
+            <span><i class="legend-dot"></i>Остальные документы</span>
+          </div>
+        </div>
+        <div class="documents-layout">
+          <div class="documents-map" id="documents-map">
+            <canvas id="documents-canvas" aria-label="Точки документов в векторной базе"></canvas>
+            <p class="documents-empty" id="documents-empty" hidden>В индексе пока нет файлов</p>
+            <div class="document-tooltip" id="document-tooltip" role="tooltip" hidden></div>
+          </div>
+          <aside class="document-details" id="document-details" aria-live="polite">
+            <p class="section-overline">МЕТАДАННЫЕ</p>
+            <h3 id="document-name">Выберите точку</h3>
+            <p class="document-path" id="document-path">Наведите курсор на документ</p>
+            <dl class="document-metadata" id="document-metadata"></dl>
+            <p class="document-preview" id="document-preview"></p>
+          </aside>
+        </div>
       </section>
     </main>
   </div>

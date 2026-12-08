@@ -1,13 +1,24 @@
+import logging
 from typing import Dict, Any, List
 from pydantic import BaseModel
 from core.schemas import OperationResult
 from modules.file_crud.module import FileCRUD
+from modules.file_crud.index import WorkspaceFileIndex
 from modules.web.module import WebModule
 from modules.vector_db.module import VectorDB
 
+logger = logging.getLogger(__name__)
+
 
 class ToolRegistry:
-    def __init__(self, file_crud: FileCRUD, web: WebModule, vector_db: VectorDB):
+    def __init__(
+        self,
+        file_crud: FileCRUD,
+        web: WebModule,
+        vector_db: VectorDB,
+        file_index: WorkspaceFileIndex | None = None,
+    ):
+        self.file_index = file_index
         self.tools = {
             "file_crud": {
                 "instance": file_crud,
@@ -67,6 +78,26 @@ class ToolRegistry:
                 }
             }
         }
+        if self.file_index is not None:
+            self.tools["file_search"] = {
+                "instance": self.file_index,
+                "schema": {
+                    "name": "file_search",
+                    "description": (
+                        "Находит текстовые файлы в текущем рабочем каталоге по имени и содержимому. "
+                        "Возвращает абсолютный path и фрагмент содержимого; для чтения или изменения "
+                        "полного файла затем используй file_crud с этим path."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Имя файла или смысловой запрос"},
+                            "k": {"type": "integer", "minimum": 1, "maximum": 10},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            }
 
     def get_llm_schemas(self) -> List[Dict]:
         """Возвращает список схем для LLM tool calling"""
@@ -79,13 +110,28 @@ class ToolRegistry:
 
         instance = self.tools[tool_name]["instance"]
 
+        if tool_name == "file_search":
+            return instance.search(params.get("query", ""), params.get("k", 5))
+
         # WebModule и VectorDB используют разные названия методов,
         # приведем их к единому execute или вызовем напрямую
         if tool_name == "web_search":
             result_data = await instance.search_and_fetch(params.get("query", ""))
             return OperationResult(success=True, operation="web_search", data=result_data)
         elif tool_name == "file_crud":
-            return instance.execute(params)
+            result = instance.execute(params)
+            if result.success and self.file_index is not None:
+                operation = params.get("operation")
+                try:
+                    if operation in {"write", "append"} and params.get("path"):
+                        self.file_index.sync_file(params["path"])
+                    elif operation == "confirm":
+                        self.file_index.rebuild()
+                except Exception as exc:
+                    logger.exception("File changed, but Chroma index could not be updated")
+                    if isinstance(result.data, dict):
+                        result.data["index_warning"] = str(exc)
+            return result
         elif tool_name == "memory":
             return instance.execute(params)
 

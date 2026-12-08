@@ -21,16 +21,21 @@ python -m uvicorn Flugel_python_webui.service:app --host 127.0.0.1 --port 8100
 - «Новый чат» сначала архивирует предыдущие сообщения в persistent cache, затем пытается сохранить транскрипт в vector DB. Если vector DB недоступна, архив в кэше остаётся сохранён.
 - Модель использует инструменты через Router; WebUI не обращается к OpenRouter напрямую.
 - Состояние Router, Executor, LLM, Logs Cache и Files/Internet обновляется каждые 15 секунд.
-- Можно запускать только приложения из корневого allowlist.
+- Вкладка «Приложения» объединяет статический allowlist и `.exe`, обнаруженные в PATH; список можно фильтровать.
+- По явной просьбе LLM может запустить разрешённое приложение, перечислить его окна, активировать выбранное и ввести в него обычный текст.
+- Вкладка «База документов» показывает workspace-индекс как 2D-точки; при наведении доступны путь, размер, время изменения и превью. Красная точка означает, что файл участвовал в последнем запросе модели.
 - Голосовые функции зависят от поддержки `SpeechRecognition` и `speechSynthesis` браузером и разрешения на микрофон.
 
 ## API
 
 - `GET /api/health` — состояние всех backend-служб.
-- `GET /api/apps` — включённые записи `apps.json`.
+- `GET /api/apps` — включённые записи `apps.json` и приложения, обнаруженные Executor в PATH.
+- `GET /api/documents/points` — 2D-точки и метаданные workspace-индекса.
 - `POST /api/chat` — передать сообщения текущего чата Router.
 - `POST /api/chats/archive` — архивировать историю в кэш и vector DB.
 - `POST /api/execute` — попросить Executor запустить приложение.
+
+Управление окнами выполняется через Router tools и Executor. Shell/console окна исключены; перед вводом текста Executor проверяет, что выбранное окно остаётся активным.
 
 Адреса Router, Executor и остальных служб можно переопределить переменными `FLUGEL_ROUTER_URL`, `FLUGEL_EXECUTOR_URL`, `FLUGEL_LLM_URL`, `FLUGEL_LOGS_CACHE_URL`, `FLUGEL_FILES_INTERNET_URL`.
 

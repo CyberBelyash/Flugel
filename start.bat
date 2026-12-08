@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "FLUGEL_WORKSPACE_ROOT=%CD%"
 cd /d "%~dp0"
 
 set "FLUGEL_PYTHON=%USERPROFILE%\anaconda3\envs\flugel\python.exe"
@@ -10,9 +11,9 @@ if not exist "%FLUGEL_PYTHON%" (
     exit /b 1
 )
 
-"%FLUGEL_PYTHON%" -c "import fastapi, uvicorn" >nul 2>nul
+"%FLUGEL_PYTHON%" -c "import fastapi, uvicorn, multipart, edge_tts" >nul 2>nul
 if errorlevel 1 (
-    echo FastAPI or Uvicorn is missing from the flugel environment. Install dependencies with:
+    echo A required web or audio package is missing from the flugel environment. Install dependencies with:
     echo "%FLUGEL_PYTHON%" -m pip install -r requirements.txt
     pause
     exit /b 1
@@ -26,6 +27,7 @@ call :start_service "Flugel Router" "%~dp0" 8004 Flugel_router.service:app
 call :start_service "Flugel Python WebUI" "%~dp0Flugel_python_webui" 8100 service:app
 
 echo Started Flugel services:
+echo   Workspace:      %FLUGEL_WORKSPACE_ROOT%
 echo   LLM:            http://127.0.0.1:8006
 echo   LLM with cache: http://127.0.0.1:8002
 echo   Files/Internet: http://127.0.0.1:8003

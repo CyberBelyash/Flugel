@@ -39,3 +39,6 @@ htmlcov/
 
 # Persistent LLM response cache (keep application config apps.json tracked)
 Flugel_logs_cache/data/llm_cache.json
+
+# Generated downloadable speech responses
+Flugel_python_webui/data/voice_responses/

@@ -51,9 +51,15 @@ ROUTES = {
     ),
 }
 TOOL_ENDPOINTS = {
-    "file_crud": "/file",
-    "web_search": "/web/search",
-    "memory": "/memory",
+    "file_crud": ("files", "POST", "/file"),
+    "file_search": ("files", "POST", "/file/search"),
+    "web_search": ("files", "POST", "/web/search"),
+    "memory": ("files", "POST", "/memory"),
+    "list_applications": ("executor", "GET", "/applications"),
+    "list_windows": ("executor", "GET", "/windows"),
+    "launch_application": ("executor", "POST", "/execute"),
+    "activate_window": ("executor", "POST", "/windows/activate"),
+    "type_text": ("executor", "POST", "/windows/type"),
 }
 MAX_TOOL_ROUNDS = 10
 
@@ -104,6 +110,7 @@ async def route(data: RouteRequest, request: Request) -> JSONResponse:
         "FLUGEL_LLM_URL": "http://127.0.0.1:8006",
         "FLUGEL_LOGS_CACHE_URL": "http://127.0.0.1:8002",
         "FLUGEL_FILES_INTERNET_URL": "http://127.0.0.1:8003",
+        "FLUGEL_EXECUTOR_URL": "http://127.0.0.1:8005",
     }
 
     if processed_data.source in {"llm", "logs_cache"} and processed_data.action == "chat":
@@ -151,6 +158,10 @@ async def _route_llm_with_tools(
         "FLUGEL_FILES_INTERNET_URL",
         defaults["FLUGEL_FILES_INTERNET_URL"],
     ).rstrip("/")
+    executor_url = os.getenv(
+        "FLUGEL_EXECUTOR_URL",
+        defaults["FLUGEL_EXECUTOR_URL"],
+    ).rstrip("/")
 
     try:
         tools_response = await client.get(f"{files_url}/tools")
@@ -165,6 +176,16 @@ async def _route_llm_with_tools(
     if not isinstance(tools, list) or not tools:
         raise HTTPException(status_code=503, detail="Files/Internet did not publish any tools")
 
+    try:
+        executor_tools_response = await client.get(f"{executor_url}/tools")
+        if executor_tools_response.status_code == 200:
+            executor_tools = executor_tools_response.json().get("tools", [])
+            if isinstance(executor_tools, list):
+                tools.extend(executor_tools)
+    except (httpx.RequestError, ValueError):
+        pass
+
+    used_file_paths: set[str] = set()
     messages = payload.get("messages")
     if messages is None:
         messages = [{"role": "user", "content": payload["user_prompt"]}]
@@ -176,7 +197,12 @@ async def _route_llm_with_tools(
                 "Ты Flugel, русскоязычный помощник. Учитывай историю диалога. "
                 "Для актуальных сведений используй веб-поиск. "
                 "Если пользователь спрашивает о прошлых чатах или сохранённых предпочтениях, "
-                "ищи их в долговременной памяти. Файлы изменяй только по явной просьбе.",
+                "ищи их в долговременной памяти. Для работы с файлами сначала найди нужный файл "
+                "через file_search, затем читай или изменяй его через file_crud по возвращённому path. "
+                "Изменяй и удаляй файлы только по явной просьбе. Запускай приложения, активируй окна "
+                "и вводи текст только по явной просьбе пользователя. Для ввода сначала вызови "
+                "list_windows, затем activate_window и только после этого type_text. "
+                "Никогда не вводи пароли, коды доступа или команды оболочки.",
             ),
         },
         *messages,
@@ -213,6 +239,7 @@ async def _route_llm_with_tools(
             content = assistant_message.get("content")
             if not isinstance(content, str):
                 raise HTTPException(status_code=502, detail="LLM returned no text")
+            await _publish_file_usage(client, files_url, used_file_paths)
             return JSONResponse(
                 content={
                     "source": "llm",
@@ -236,19 +263,35 @@ async def _route_llm_with_tools(
             except (TypeError, ValueError) as exc:
                 tool_result: Any = {"error": f"Invalid tool arguments: {exc}"}
             else:
-                endpoint = TOOL_ENDPOINTS.get(tool_name)
-                if endpoint is None:
+                route_config = TOOL_ENDPOINTS.get(tool_name)
+                if route_config is None:
                     tool_result = {"error": f"Unknown tool: {tool_name}"}
                 else:
+                    service_name, method, endpoint = route_config
+                    service_url = files_url if service_name == "files" else executor_url
+                    if tool_name == "file_crud":
+                        for path_key in ("path", "destination"):
+                            path_value = arguments.get(path_key)
+                            if isinstance(path_value, str):
+                                used_file_paths.add(path_value)
                     try:
-                        tool_response = await client.post(
-                            f"{files_url}{endpoint}",
-                            json=arguments,
-                        )
+                        if method == "GET":
+                            tool_response = await client.get(f"{service_url}{endpoint}")
+                        else:
+                            tool_response = await client.post(
+                                f"{service_url}{endpoint}",
+                                json=arguments,
+                            )
                         try:
                             tool_result = tool_response.json()
                         except ValueError:
                             tool_result = {"error": tool_response.text[:1000]}
+                        if tool_name == "file_search" and isinstance(tool_result, dict):
+                            result_data = tool_result.get("data")
+                            results = result_data.get("results", []) if isinstance(result_data, dict) else []
+                            for result in results:
+                                if isinstance(result, dict) and isinstance(result.get("path"), str):
+                                    used_file_paths.add(result["path"])
                     except httpx.RequestError as exc:
                         tool_result = {"error": f"Tool service unavailable: {type(exc).__name__}"}
 
@@ -259,3 +302,18 @@ async def _route_llm_with_tools(
             })
 
     raise HTTPException(status_code=502, detail="LLM exceeded the maximum tool-call rounds")
+
+
+async def _publish_file_usage(
+    client: httpx.AsyncClient,
+    files_url: str,
+    paths: set[str],
+) -> None:
+    try:
+        await client.post(
+            f"{files_url}/workspace/usage",
+            json={"paths": sorted(paths)},
+            timeout=3.0,
+        )
+    except httpx.RequestError:
+        pass

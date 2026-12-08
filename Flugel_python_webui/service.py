@@ -1,21 +1,28 @@
 import asyncio
-import json
+import logging
 import os
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+AUDIO_DIR = Path(__file__).resolve().parent / "data" / "voice_responses"
 ROUTER_URL = os.getenv("FLUGEL_ROUTER_URL", "http://127.0.0.1:8004").rstrip("/")
 EXECUTOR_URL = os.getenv("FLUGEL_EXECUTOR_URL", "http://127.0.0.1:8005").rstrip("/")
+LOGS_CACHE_URL = os.getenv("FLUGEL_LOGS_CACHE_URL", "http://127.0.0.1:8002").rstrip("/")
+TTS_VOICE = os.getenv("FLUGEL_TTS_VOICE", "ru-RU-SvetlanaNeural")
+MAX_AUDIO_BYTES = 15 * 1024 * 1024
+AUDIO_RETENTION_SECONDS = 24 * 60 * 60
+logger = logging.getLogger("FlugelWebUI")
 
 
 @asynccontextmanager
@@ -33,6 +40,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class ChatRequest(BaseModel):
     messages: list["ChatMessage"] = Field(min_length=1, max_length=40)
+    audio_response: bool = False
 
 
 class ChatMessage(BaseModel):
@@ -50,9 +58,44 @@ class ExecuteRequest(BaseModel):
     app_name: str = Field(min_length=1, max_length=128)
 
 
+def _cleanup_old_audio() -> None:
+    if not AUDIO_DIR.exists():
+        return
+    cutoff = time.time() - AUDIO_RETENTION_SECONDS
+    for path in AUDIO_DIR.glob("*.mp3"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            logger.warning("Could not clean up expired audio file")
+
+
+async def _synthesize_speech(text: str) -> Path:
+    import edge_tts
+
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    _cleanup_old_audio()
+    output_path = AUDIO_DIR / f"{uuid.uuid4().hex}.mp3"
+    speaker = edge_tts.Communicate(text, voice=TTS_VOICE)
+    await speaker.save(str(output_path))
+    if not output_path.is_file() or output_path.stat().st_size == 0:
+        raise RuntimeError("TTS returned an empty audio file")
+    return output_path
+
+
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/audio/{filename}")
+def download_audio(filename: str) -> FileResponse:
+    if Path(filename).name != filename or not filename.endswith(".mp3"):
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    path = AUDIO_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    return FileResponse(path, media_type="audio/mpeg", filename="flugel-answer.mp3")
 
 
 @app.get("/api/health")
@@ -77,26 +120,36 @@ async def health() -> dict[str, dict[str, bool]]:
 
 
 @app.get("/api/apps")
-def list_apps() -> dict[str, list[dict[str, str]]]:
-    apps_path = PROJECT_ROOT / "apps.json"
+async def list_apps() -> dict[str, Any]:
     try:
-        data = json.loads(apps_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=503, detail="Cannot read root apps.json") from exc
+        response = await app.state.http_client.get(f"{EXECUTOR_URL}/applications")
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="Executor service is unavailable") from exc
+    if response.status_code >= 400:
+        raise HTTPException(status_code=503, detail="Could not load allowed applications")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Executor returned non-JSON response") from exc
+    return data
 
-    applications = data.get("applications") if isinstance(data, dict) else None
-    if not isinstance(applications, list):
-        raise HTTPException(status_code=503, detail="Invalid root apps.json format")
 
-    return {
-        "apps": [
-            {"name": application["name"]}
-            for application in applications
-            if isinstance(application, dict)
-            and isinstance(application.get("name"), str)
-            and application.get("enabled") is True
-        ]
-    }
+@app.get("/api/documents/points")
+async def document_points() -> dict[str, Any]:
+    files_url = os.getenv(
+        "FLUGEL_FILES_INTERNET_URL",
+        "http://127.0.0.1:8003",
+    ).rstrip("/")
+    try:
+        response = await app.state.http_client.get(f"{files_url}/workspace/points")
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="Workspace index is unavailable") from exc
+    if response.status_code >= 400:
+        raise HTTPException(status_code=503, detail="Could not load workspace vector index")
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Files service returned non-JSON response") from exc
 
 
 @app.post("/api/chat")
@@ -136,7 +189,48 @@ async def chat(request: ChatRequest) -> dict[str, str]:
     if not isinstance(result, dict) or not isinstance(result.get("content"), str):
         raise HTTPException(status_code=502, detail="Assistant returned no text")
 
-    return {"reply": result["content"]}
+    response_data: dict[str, Any] = {"reply": result["content"]}
+    if request.audio_response:
+        try:
+            audio_path = await _synthesize_speech(result["content"])
+            response_data["audio_url"] = f"/api/audio/{audio_path.name}"
+        except Exception as exc:
+            logger.warning("Could not synthesize reply audio: %s", type(exc).__name__)
+            response_data["audio_error"] = "Не удалось создать MP3-озвучку ответа"
+    return response_data
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
+    if Path(file.filename or "").suffix.casefold() != ".mp3":
+        raise HTTPException(status_code=415, detail="Загрузите файл в формате MP3")
+    audio = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="MP3 должен быть не больше 15 МБ")
+    if not audio:
+        raise HTTPException(status_code=422, detail="MP3-файл пуст")
+
+    try:
+        response = await app.state.http_client.post(
+            f"{LOGS_CACHE_URL}/transcribe",
+            files={"file": (Path(file.filename).name, audio, "audio/mpeg")},
+            timeout=190.0,
+        )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Транскрибация аудио превысила время ожидания") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="Сервис транскрибации недоступен") from exc
+
+    try:
+        response_data = response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Сервис транскрибации вернул некорректный ответ") from exc
+    if response.status_code >= 400:
+        detail = response_data.get("detail") if isinstance(response_data, dict) else None
+        raise HTTPException(status_code=response.status_code, detail=detail or "Не удалось распознать речь")
+    if not isinstance(response_data, dict) or not isinstance(response_data.get("text"), str):
+        raise HTTPException(status_code=502, detail="В ответе нет распознанного текста")
+    return response_data
 
 
 @app.post("/api/chats/archive")

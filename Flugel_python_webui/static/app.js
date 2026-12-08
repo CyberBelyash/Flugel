@@ -4,11 +4,14 @@ const chatForm = document.querySelector("#chat-form");
 const messageInput = document.querySelector("#message-input");
 const sendButton = document.querySelector("#send-button");
 const composerStatus = document.querySelector("#composer-status");
+const audioFileButton = document.querySelector("#audio-file-button");
+const audioFileInput = document.querySelector("#audio-file-input");
 const serviceList = document.querySelector("#service-list");
 const serviceCount = document.querySelector("#service-count");
 const appsPreview = document.querySelector("#app-preview-list");
 const appsGrid = document.querySelector("#apps-grid");
 const appsCount = document.querySelector("#apps-count");
+const appFilter = document.querySelector("#app-filter");
 const appsFeedback = document.querySelector("#apps-feedback");
 const previewFeedback = document.querySelector("#preview-feedback");
 const voiceToggle = document.querySelector("#voice-toggle");
@@ -19,6 +22,16 @@ const sidebarStatusDot = document.querySelector("#sidebar-status-dot");
 const sidebarStatusLabel = document.querySelector("#sidebar-status-label");
 const pageTitle = document.querySelector("#page-title");
 const newChatButton = document.querySelector("#new-chat");
+const documentsCanvas = document.querySelector("#documents-canvas");
+const documentsMap = document.querySelector("#documents-map");
+const documentsCount = document.querySelector("#documents-count");
+const documentsWorkspace = document.querySelector("#documents-workspace");
+const documentsEmpty = document.querySelector("#documents-empty");
+const documentTooltip = document.querySelector("#document-tooltip");
+const documentName = document.querySelector("#document-name");
+const documentPath = document.querySelector("#document-path");
+const documentMetadata = document.querySelector("#document-metadata");
+const documentPreview = document.querySelector("#document-preview");
 const CHAT_STORAGE_KEY = "flugel.activeChat.v1";
 
 const serviceNames = {
@@ -32,6 +45,8 @@ const serviceNames = {
 let voiceEnabled = false;
 let recognition = null;
 let apps = [];
+let documentPoints = [];
+let documentPositions = [];
 let conversationId = createConversationId();
 let conversationTitle = "Новый чат";
 let conversationMessages = [];
@@ -68,6 +83,7 @@ function saveConversation() {
 
 function setView(viewName) {
   const isApplications = viewName === "applications";
+  const isDocuments = viewName === "documents";
   document.querySelectorAll(".view").forEach((view) => {
     const active = view.id === `view-${viewName}`;
     view.classList.toggle("is-visible", active);
@@ -79,10 +95,15 @@ function setView(viewName) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  pageTitle.textContent = isApplications ? "Приложения" : "Диалог";
+  pageTitle.textContent = isApplications
+    ? "Приложения"
+    : isDocuments
+      ? "База документов"
+      : "Диалог";
+  if (isDocuments) window.requestAnimationFrame(loadDocuments);
 }
 
-function makeMessage(role, text, label) {
+function makeMessage(role, text, label, audioUrl = null) {
   const article = document.createElement("article");
   article.className = `message message--${role}`;
   if (label) {
@@ -94,6 +115,14 @@ function makeMessage(role, text, label) {
   const content = document.createElement("span");
   content.textContent = text;
   article.append(content);
+  if (audioUrl) {
+    const audioLink = document.createElement("a");
+    audioLink.className = "message-download";
+    audioLink.href = audioUrl;
+    audioLink.download = "flugel-answer.mp3";
+    audioLink.textContent = "Скачать MP3-озвучку";
+    article.append(audioLink);
+  }
   return article;
 }
 
@@ -128,12 +157,12 @@ function renderConversation() {
   scrollMessagesToEnd();
 }
 
-async function submitMessage(text) {
+async function submitMessage(text, options = {}) {
   const message = text.trim();
   if (!message || sendButton.disabled) return;
 
   welcomeBlock.hidden = true;
-  messages.append(makeMessage("user", message, "ВЫ"));
+  messages.append(makeMessage("user", message, options.userLabel || "ВЫ"));
   const loading = makeLoadingMessage();
   messages.append(loading);
   scrollMessagesToEnd();
@@ -145,16 +174,22 @@ async function submitMessage(text) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: pendingMessages.slice(-40) }),
+      body: JSON.stringify({
+        messages: pendingMessages.slice(-40),
+        audio_response: options.audioResponse === true,
+      }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось получить ответ");
 
     loading.remove();
-    messages.append(makeMessage("assistant", data.reply, "FLUGEL"));
-  conversationMessages = [...pendingMessages, { role: "assistant", content: data.reply }];
-  if (conversationMessages.length === 2) conversationTitle = message.slice(0, 120);
-  saveConversation();
+    messages.append(makeMessage("assistant", data.reply, "FLUGEL", data.audio_url));
+    if (data.audio_error) {
+      composerStatus.textContent = data.audio_error;
+    }
+    conversationMessages = [...pendingMessages, { role: "assistant", content: data.reply }];
+    if (conversationMessages.length === 2) conversationTitle = message.slice(0, 120);
+    saveConversation();
     if (voiceEnabled) speak(data.reply);
   } catch (error) {
     loading.remove();
@@ -166,6 +201,44 @@ async function submitMessage(text) {
     resizeInput();
     messageInput.focus();
     scrollMessagesToEnd();
+  }
+}
+
+async function submitAudioFile(file) {
+  if (!file || sendButton.disabled) return;
+  if (!file.name.toLowerCase().endsWith(".mp3")) {
+    composerStatus.textContent = "Поддерживаются только MP3-файлы";
+    audioFileInput.value = "";
+    return;
+  }
+
+  sendButton.disabled = true;
+  audioFileButton.disabled = true;
+  composerStatus.textContent = "Распознаю речь в MP3";
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const response = await fetch("/api/transcribe", { method: "POST", body: formData });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось распознать речь");
+    if (!data.text || !data.text.trim()) throw new Error("В MP3 не распознана речь");
+
+    sendButton.disabled = false;
+    composerStatus.textContent = "Распознано; отправляю запрос";
+    await submitMessage(data.text, {
+      audioResponse: true,
+      userLabel: `АУДИО · ${file.name}`,
+    });
+  } catch (error) {
+    sendButton.disabled = false;
+    welcomeBlock.hidden = true;
+    messages.append(makeMessage("error", error.message || "Ошибка обработки MP3", "ОШИБКА"));
+    scrollMessagesToEnd();
+    composerStatus.textContent = "Готов принимать запросы";
+  } finally {
+    audioFileButton.disabled = false;
+    audioFileInput.value = "";
   }
 }
 
@@ -280,6 +353,12 @@ function makeAppRow(application, compact = false) {
   name.className = "app-name";
   name.textContent = application.name;
   identity.append(monogram, name);
+  if (application.source === "PATH") {
+    const source = document.createElement("span");
+    source.className = "app-source";
+    source.textContent = "PATH";
+    identity.append(source);
+  }
 
   const button = document.createElement("button");
   button.className = "launch-button";
@@ -304,9 +383,23 @@ function renderApps() {
     return;
   }
 
-  for (const application of apps) {
+  for (const application of apps.slice(0, 5)) {
     appsPreview.append(makeAppRow(application, true));
+  }
+
+  const query = appFilter.value.trim().toLocaleLowerCase("ru-RU");
+  const filteredApps = query
+    ? apps.filter((application) => application.name.toLocaleLowerCase("ru-RU").includes(query))
+    : apps;
+  appsCount.textContent = query ? `${filteredApps.length} / ${apps.length}` : `${apps.length} приложений`;
+  for (const application of filteredApps) {
     appsGrid.append(makeAppRow(application));
+  }
+  if (!filteredApps.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted-copy";
+    empty.textContent = "Совпадений нет";
+    appsGrid.append(empty);
   }
 }
 
@@ -323,6 +416,139 @@ async function loadApps() {
     appsGrid.className = "apps-grid has-error";
   }
 }
+
+async function loadDocuments() {
+  documentsCount.textContent = "Загрузка индекса…";
+  try {
+    const response = await fetch("/api/documents/points", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Индекс недоступен");
+    documentPoints = Array.isArray(data.points) ? data.points : [];
+    documentsWorkspace.textContent = data.workspace || "Файлы текущей рабочей папки";
+    documentsCount.textContent = `${data.total ?? documentPoints.length} документов · ${data.used_count ?? 0} использованы в последнем запросе`;
+    documentsEmpty.hidden = documentPoints.length > 0;
+    drawDocumentPoints();
+  } catch (error) {
+    documentPoints = [];
+    documentsCount.textContent = "Не удалось загрузить базу документов";
+    documentsEmpty.textContent = error.message || "Индекс недоступен";
+    documentsEmpty.hidden = false;
+    drawDocumentPoints();
+  }
+}
+
+function drawDocumentPoints() {
+  const context = documentsCanvas.getContext("2d");
+  if (!context) return;
+  const bounds = documentsCanvas.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+
+  const pixelRatio = window.devicePixelRatio || 1;
+  documentsCanvas.width = Math.round(bounds.width * pixelRatio);
+  documentsCanvas.height = Math.round(bounds.height * pixelRatio);
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  context.clearRect(0, 0, bounds.width, bounds.height);
+
+  const inset = 28;
+  const plotWidth = Math.max(bounds.width - inset * 2, 1);
+  const plotHeight = Math.max(bounds.height - inset * 2, 1);
+  documentPositions = documentPoints.map((point) => ({
+    point,
+    x: inset + point.x * plotWidth,
+    y: inset + (1 - point.y) * plotHeight,
+  }));
+
+  for (const position of documentPositions) {
+    const radius = position.point.used ? 6 : 4.5;
+    context.beginPath();
+    context.arc(position.x, position.y, radius, 0, Math.PI * 2);
+    context.fillStyle = position.point.used ? "#e15e3d" : "#5f927c";
+    context.globalAlpha = position.point.used ? 1 : 0.78;
+    context.fill();
+    context.globalAlpha = 1;
+    context.lineWidth = position.point.used ? 2 : 1;
+    context.strokeStyle = "#fbfcfa";
+    context.stroke();
+  }
+}
+
+function formatDocumentSize(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value < 1024) return `${value} Б`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} КБ`;
+  return `${(value / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function showDocumentDetails(point, pointerX, pointerY) {
+  const metadata = point.metadata || {};
+  documentName.textContent = metadata.name || "Файл";
+  documentPath.textContent = metadata.relative_path || metadata.path || "Путь не указан";
+  documentMetadata.replaceChildren();
+
+  const entries = [
+    ["Размер", formatDocumentSize(metadata.size)],
+    ["Изменён", metadata.mtime_ns ? new Date(metadata.mtime_ns / 1e6).toLocaleString("ru-RU") : "—"],
+    ["Использование", point.used ? "Последний запрос модели" : "Не использовался"],
+  ];
+  for (const [label, value] of entries) {
+    const row = document.createElement("div");
+    row.className = "document-metadata-row";
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value;
+    row.append(term, description);
+    documentMetadata.append(row);
+  }
+  documentPreview.textContent = point.preview || "Для этого документа нет текстового превью.";
+
+  documentTooltip.replaceChildren();
+  const title = document.createElement("strong");
+  title.textContent = metadata.name || "Документ";
+  const path = document.createElement("span");
+  path.textContent = metadata.relative_path || metadata.path || "";
+  const state = document.createElement("span");
+  state.textContent = point.used ? "Использован в последнем запросе" : "Не использовался в последнем запросе";
+  documentTooltip.append(title, path, state);
+  documentTooltip.hidden = false;
+
+  const mapBounds = documentsMap.getBoundingClientRect();
+  const tooltipX = Math.min(pointerX + 14, mapBounds.width - documentTooltip.offsetWidth - 10);
+  const tooltipY = Math.min(pointerY + 14, mapBounds.height - documentTooltip.offsetHeight - 10);
+  documentTooltip.style.left = `${Math.max(10, tooltipX)}px`;
+  documentTooltip.style.top = `${Math.max(10, tooltipY)}px`;
+}
+
+documentsCanvas.addEventListener("pointermove", (event) => {
+  const bounds = documentsCanvas.getBoundingClientRect();
+  const pointerX = event.clientX - bounds.left;
+  const pointerY = event.clientY - bounds.top;
+  let nearest = null;
+  let nearestDistance = 13 ** 2;
+
+  for (const position of documentPositions) {
+    const dx = position.x - pointerX;
+    const dy = position.y - pointerY;
+    const distance = dx * dx + dy * dy;
+    if (distance < nearestDistance) {
+      nearest = position;
+      nearestDistance = distance;
+    }
+  }
+
+  if (!nearest) {
+    documentTooltip.hidden = true;
+    documentsCanvas.style.cursor = "default";
+    return;
+  }
+  documentsCanvas.style.cursor = "pointer";
+  showDocumentDetails(nearest.point, pointerX, pointerY);
+});
+
+documentsCanvas.addEventListener("pointerleave", () => {
+  documentTooltip.hidden = true;
+  documentsCanvas.style.cursor = "default";
+});
 
 async function launchApp(appName, button) {
   button.disabled = true;
@@ -421,7 +647,17 @@ micButton.addEventListener("click", () => {
 });
 
 document.querySelector("#refresh-status").addEventListener("click", refreshHealth);
+document.querySelector("#refresh-documents").addEventListener("click", loadDocuments);
+appFilter.addEventListener("input", renderApps);
 newChatButton.addEventListener("click", startNewChat);
+audioFileButton.addEventListener("click", () => audioFileInput.click());
+audioFileInput.addEventListener("change", () => submitAudioFile(audioFileInput.files?.[0]));
+
+if ("ResizeObserver" in window) {
+  new ResizeObserver(drawDocumentPoints).observe(documentsMap);
+} else {
+  window.addEventListener("resize", drawDocumentPoints);
+}
 
 renderConversation();
 setupSpeechRecognition();

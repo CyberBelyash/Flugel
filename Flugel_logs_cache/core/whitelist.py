@@ -85,6 +85,28 @@ class WhitelistStore:
                 result = (True, rule_name)
                 break
 
+        if not result[0] and name_lower and path_norm:
+            try:
+                candidate = Path(path).resolve(strict=True)
+                if (
+                    candidate.is_file()
+                    and candidate.suffix.casefold() == ".exe"
+                    and candidate.name.casefold() == name_lower
+                ):
+                    for path_entry in os.environ.get("PATH", "").split(os.pathsep):
+                        path_entry = path_entry.strip().strip('"')
+                        if not path_entry:
+                            continue
+                        try:
+                            path_directory = Path(path_entry).expanduser().resolve(strict=True)
+                        except OSError:
+                            continue
+                        if path_directory.is_dir() and candidate.parent == path_directory:
+                            result = (True, application or candidate.stem)
+                            break
+            except (OSError, RuntimeError):
+                pass
+
         if self.cache:
             self.cache.set(cache_key, result)
             

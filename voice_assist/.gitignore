@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Модели (большие файлы)
+models/
+*.pt
+*.onnx
+*.bin
+
+# Генерируемые данные
+chroma_db/
+logs/
+*.log
+data/llm_cache.json
+data/llm_cache.json.txt
+data/whitelist.json
+
+# Секреты
+.env
+.env.local
+
+# Тестовые скрипты (временные)
+test_orchestrator.py
+test_tts.py
+test_wake.py
+
+# TTS кэш
+flugel_tts/

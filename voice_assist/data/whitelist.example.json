@@ -1,0 +1,31 @@
+{
+  "applications": [
+    {
+      "name": "browser",
+      "aliases": ["браузер", "browser", "firefox", "chrome"],
+      "executables": ["browser", "firefox", "chrome"],
+      "path": "/usr/bin/firefox",
+      "args": [],
+      "enabled": true,
+      "requires_confirm": false
+    },
+    {
+      "name": "terminal",
+      "aliases": ["терминал", "terminal", "консоль"],
+      "executables": ["terminal"],
+      "path": "/usr/bin/gnome-terminal",
+      "args": [],
+      "enabled": true,
+      "requires_confirm": true
+    },
+    {
+      "name": "notepad",
+      "aliases": ["блокнот", "notepad", "gedit"],
+      "executables": ["notepad", "gedit"],
+      "paths": ["/usr/bin/gedit"],
+      "args": [],
+      "enabled": true,
+      "requires_confirm": false
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+# api/tts.py
+import logging
+import os
+import tempfile
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from process_runner import isolated_process
+
+log = logging.getLogger("tts")
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+MODEL_PATH = BASE_DIR / "models" / "v5_ru.pt"
+
+_model = None
+_spk ="eugene" #"aidar"
+
+
+@dataclass
+class TTSResponse:
+    audio_path: str
+    duration_sec: float = 0.0
+    format: str = "wav"
+
+
+#@isolated_process
+def tts_silero(text: str, speaker: str = None) -> TTSResponse:
+
+    global _model, _spk
+    if speaker:
+        _spk = speaker
+
+    if _model is None:
+        if not MODEL_PATH.exists():
+            raise RuntimeError(f"Silero model not found: {MODEL_PATH}")
+
+        log.info(f"Loading Silero model from {MODEL_PATH} ...")
+        import torch
+
+        # Загружаем модель напрямую из файла
+        _model = torch.package.PackageImporter(str(MODEL_PATH)).load_pickle(
+            "tts_models", "model"
+        )
+        _model.to(torch.device("cpu"))
+        log.info("Silero model loaded")
+
+    import torch
+    started = time.time()
+
+    # Генерируем аудио
+    audio = _model.apply_tts(
+        text=text,
+        speaker=_spk,
+        sample_rate=48000,
+    )
+
+    out_dir = os.path.join(tempfile.gettempdir(), "flugel_tts")
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, f"tts_{uuid.uuid4().hex}.wav")
+
+    import soundfile as sf
+    sf.write(out_path, audio.numpy(), 48000)
+
+    duration = time.time() - started
+    log.info(f"TTS generated: {out_path} ({duration:.2f}s)")
+
+    return TTSResponse(
+        audio_path=out_path,
+        duration_sec=duration,
+        format="wav",
+    )

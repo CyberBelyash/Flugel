@@ -1,0 +1,700 @@
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import os
+import re
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import QObject, Property, QSettings, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtNetwork import (
+    QHttpMultiPart,
+    QHttpPart,
+    QNetworkAccessManager,
+    QNetworkRequest,
+)
+
+logger = logging.getLogger("flugel.desktop")
+DEFAULT_LLM_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+DEFAULT_OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+DEFAULT_STT_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+DEFAULT_TTS_MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_ru.pt"
+
+
+def _chat_context_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [
+        {"role": item["role"], "content": item["content"]}
+        for item in messages
+        if item.get("role") in {"user", "assistant"}
+        and isinstance(item.get("content"), str)
+    ]
+
+
+class _RecordThread(QThread):
+    recorded = Signal(str)
+    failed = Signal(str)
+
+    def run(self) -> None:
+        try:
+            from api.recorder import record_to_wav
+
+            path = str(Path(tempfile.gettempdir()) / f"flugel-{uuid.uuid4().hex}.wav")
+            self.recorded.emit(record_to_wav(path, duration=5.0))
+        except Exception as exc:
+            logger.exception("Microphone recording failed")
+            self.failed.emit(str(exc))
+
+
+class DesktopController(QObject):
+    statusChanged = Signal()
+    busyChanged = Signal()
+    recordingChanged = Signal()
+    messagesChanged = Signal()
+    appsChanged = Signal()
+    servicesChanged = Signal()
+    documentsChanged = Signal()
+    workspaceFilesChanged = Signal()
+    voiceEnabledChanged = Signal()
+    modelSettingsChanged = Signal()
+    modelSettingsStatusChanged = Signal()
+    settingsBusyChanged = Signal()
+    logsChanged = Signal()
+    audioReady = Signal(str)
+    transcriptionReady = Signal(str)
+    errorRaised = Signal(str)
+    appLaunchResult = Signal(str, bool)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._base_url = os.getenv("FLUGEL_DESKTOP_API_URL", "http://127.0.0.1:8100").rstrip("/")
+        self._network = QNetworkAccessManager(self)
+        self._settings = QSettings("Flugel", "Flugel")
+        self._status = "Подключение к сервисам…"
+        self._busy = False
+        self._recording = False
+        self._voice_enabled = self._settings.value("voiceEnabled", False, type=bool)
+        self._llm_model = str(self._settings.value("llmModel", DEFAULT_LLM_MODEL))
+        self._is_local_model = self._settings.value("isLocalModel", False, type=bool)
+        self._ollama_base_url = str(
+            self._settings.value("ollamaBaseUrl", DEFAULT_OLLAMA_BASE_URL)
+        )
+        self._stt_model_url = str(
+            self._settings.value("sttModelUrl", DEFAULT_STT_MODEL_URL)
+        )
+        self._tts_model_url = str(
+            self._settings.value("ttsModelUrl", DEFAULT_TTS_MODEL_URL)
+        )
+        self._model_settings_status = "Модели настроены"
+        self._settings_busy = False
+        self._logs = ""
+        self._logs_message = "Загрузка журнала…"
+        self._logs_available = False
+        self._messages: list[dict[str, Any]] = []
+        self._apps: list[dict[str, Any]] = []
+        self._services: dict[str, bool] = {}
+        self._documents: list[dict[str, Any]] = []
+        self._workspace_files: list[dict[str, Any]] = []
+        self._session_id = str(uuid.uuid4())
+        self._conversation_title = "Новый чат"
+        self._record_thread: _RecordThread | None = None
+        self._load_conversation()
+
+        self._health_timer = QTimer(self)
+        self._health_timer.setInterval(15000)
+        self._health_timer.timeout.connect(self.refreshHealth)
+        self._health_timer.start()
+        QTimer.singleShot(0, self.refreshHealth)
+        QTimer.singleShot(0, self.loadApps)
+        if self._settings.contains("sttModelUrl") or self._settings.contains("ttsModelUrl"):
+            QTimer.singleShot(500, self._apply_saved_speech_models)
+
+    @Property(str, notify=statusChanged)
+    def status(self) -> str:
+        return self._status
+
+    @Property(bool, notify=busyChanged)
+    def busy(self) -> bool:
+        return self._busy
+
+    @Property(bool, notify=recordingChanged)
+    def recording(self) -> bool:
+        return self._recording
+
+    @Property(bool, notify=voiceEnabledChanged)
+    def voiceEnabled(self) -> bool:
+        return self._voice_enabled
+
+    @Property(str, notify=modelSettingsChanged)
+    def llmModel(self) -> str:
+        return self._llm_model
+
+    @Property(bool, notify=modelSettingsChanged)
+    def isLocalModel(self) -> bool:
+        return self._is_local_model
+
+    @Property(str, notify=modelSettingsChanged)
+    def ollamaBaseUrl(self) -> str:
+        return self._ollama_base_url
+
+    @Property(str, notify=modelSettingsChanged)
+    def sttModelUrl(self) -> str:
+        return self._stt_model_url
+
+    @Property(str, notify=modelSettingsChanged)
+    def ttsModelUrl(self) -> str:
+        return self._tts_model_url
+
+    @Property(str, notify=modelSettingsStatusChanged)
+    def modelSettingsStatus(self) -> str:
+        return self._model_settings_status
+
+    @Property(bool, notify=settingsBusyChanged)
+    def settingsBusy(self) -> bool:
+        return self._settings_busy
+
+    @Property(str, notify=logsChanged)
+    def logs(self) -> str:
+        return self._logs
+
+    @Property(str, notify=logsChanged)
+    def logsMessage(self) -> str:
+        return self._logs_message
+
+    @Property(bool, notify=logsChanged)
+    def logsAvailable(self) -> bool:
+        return self._logs_available
+
+    @Property("QVariantList", notify=messagesChanged)
+    def messages(self) -> list[dict[str, Any]]:
+        return self._messages
+
+    @Property("QVariantList", notify=appsChanged)
+    def apps(self) -> list[dict[str, Any]]:
+        return self._apps
+
+    @Property("QVariantMap", notify=servicesChanged)
+    def services(self) -> dict[str, bool]:
+        return self._services
+
+    @Property("QVariantList", notify=documentsChanged)
+    def documents(self) -> list[dict[str, Any]]:
+        return self._documents
+
+    @Property("QVariantList", notify=workspaceFilesChanged)
+    def workspaceFiles(self) -> list[dict[str, Any]]:
+        return self._workspace_files
+
+    @Property(str, constant=True)
+    def apiBaseUrl(self) -> str:
+        return self._base_url
+
+    def _set_status(self, message: str) -> None:
+        self._status = message
+        self.statusChanged.emit()
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.busyChanged.emit()
+
+    def _set_settings_busy(self, busy: bool) -> None:
+        self._settings_busy = busy
+        self.settingsBusyChanged.emit()
+
+    def _set_model_settings_status(self, message: str) -> None:
+        self._model_settings_status = message
+        self.modelSettingsStatusChanged.emit()
+
+    def _request(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        payload: dict[str, Any] | None = None,
+        upload: tuple[str, bytes] | None = None,
+        callback: Callable[[dict[str, Any] | None, str | None], None],
+    ) -> None:
+        request = QNetworkRequest(QUrl(f"{self._base_url}{path}"))
+        request.setAttribute(
+            QNetworkRequest.Attribute.CacheLoadControlAttribute,
+            QNetworkRequest.CacheLoadControl.AlwaysNetwork,
+        )
+        multipart = None
+        if upload:
+            filename, content = upload
+            multipart = QHttpMultiPart(QHttpMultiPart.ContentType.FormDataType, self)
+            part = QHttpPart()
+            mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            safe_filename = (
+                Path(filename).name
+                .replace('"', "_")
+                .replace("\r", "_")
+                .replace("\n", "_")
+            )
+            part.setHeader(
+                QNetworkRequest.KnownHeaders.ContentDispositionHeader,
+                f'form-data; name="file"; filename="{safe_filename}"',
+            )
+            part.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, mime_type)
+            part.setBody(content)
+            multipart.append(part)
+            reply = self._network.post(request, multipart)
+            multipart.setParent(reply)
+        elif method == "POST":
+            request.setHeader(
+                QNetworkRequest.KnownHeaders.ContentTypeHeader,
+                "application/json",
+            )
+            body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+            reply = self._network.post(request, body)
+        else:
+            reply = self._network.get(request)
+
+        def finish() -> None:
+            status_code = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            network_error = reply.errorString()
+            raw = bytes(reply.readAll())
+            reply.deleteLater()
+            if status_code is None:
+                callback(None, network_error or "Нет связи с API")
+                return
+            if status_code >= 400:
+                try:
+                    error_data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    error_data = {}
+                callback(None, str(error_data.get("detail") or f"HTTP {status_code or 'error'}"))
+                return
+            if not raw:
+                callback({}, None)
+                return
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                callback(None, "Сервис вернул некорректный ответ")
+                return
+            if not isinstance(data, dict):
+                callback(None, "Сервис вернул неожиданный формат ответа")
+                return
+            callback(data, None)
+
+        reply.finished.connect(finish)
+
+    @Slot()
+    def refreshHealth(self) -> None:
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                self._services = {}
+                self._set_status("Нет связи с API")
+            else:
+                self._services = {
+                    str(name): bool(online)
+                    for name, online in data.get("services", {}).items()
+                }
+                online_count = sum(self._services.values())
+                self._set_status(
+                    "Все системы онлайн"
+                    if online_count == len(self._services) and online_count > 0
+                    else f"{online_count} из {len(self._services)} сервисов доступны"
+                )
+            self.servicesChanged.emit()
+
+        self._request("/api/health", callback=completed)
+
+    @Slot()
+    def loadLogs(self) -> None:
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                self._logs_available = False
+                self._logs = ""
+                self._logs_message = error or "Не удалось загрузить журнал"
+            else:
+                lines = data.get("lines", [])
+                self._logs = "\n".join(
+                    line for line in lines if isinstance(line, str)
+                ) if isinstance(lines, list) else ""
+                self._logs_available = bool(data.get("available"))
+                self._logs_message = str(data.get("message") or "")
+            self.logsChanged.emit()
+
+        self._request("/api/logs?limit=500", callback=completed)
+
+    @Slot()
+    def loadApps(self) -> None:
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                self._set_status(error or "Не удалось загрузить приложения")
+                return
+            apps = data.get("apps", [])
+            self._apps = [item for item in apps if isinstance(item, dict)]
+            self.appsChanged.emit()
+
+        self._request("/api/apps", callback=completed)
+
+    @Slot()
+    def loadDocuments(self) -> None:
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                self._set_status(error or "Не удалось загрузить базу документов")
+                self._documents = []
+                self._workspace_files = []
+            else:
+                points = data.get("points", [])
+                self._documents = [item for item in points if isinstance(item, dict)]
+                files = data.get("files", [])
+                self._workspace_files = [
+                    item for item in files if isinstance(item, dict)
+                ]
+            self.documentsChanged.emit()
+            self.workspaceFilesChanged.emit()
+
+        self._request("/api/documents/points", callback=completed)
+
+    @Slot(str, bool)
+    def sendMessage(self, text: str, audio_response: bool = False) -> None:
+        message = (text or "").strip()
+        if not message or self._busy:
+            return
+        pending = _chat_context_messages(self._messages)
+        pending.append({"role": "user", "content": message})
+        self._messages.append({"role": "user", "content": message})
+        self.messagesChanged.emit()
+        self._set_busy(True)
+        self._set_status("Flugel формирует ответ…")
+
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                self._messages.append({"role": "error", "content": error or "Запрос не выполнен"})
+                self.messagesChanged.emit()
+                self._set_status(error or "Не удалось получить ответ")
+                self.errorRaised.emit(error or "Не удалось получить ответ")
+            else:
+                reply = data.get("reply")
+                if not isinstance(reply, str) or not reply:
+                    self._messages.append({"role": "error", "content": "Ассистент вернул пустой ответ"})
+                    self._set_status("Ассистент вернул пустой ответ")
+                else:
+                    tool_outputs = data.get("tool_outputs", [])
+                    self._messages.append({
+                        "role": "assistant",
+                        "content": reply,
+                        "tool_outputs": (
+                            [item for item in tool_outputs if isinstance(item, dict)]
+                            if isinstance(tool_outputs, list)
+                            else []
+                        ),
+                    })
+                    if len(pending) == 1:
+                        self._conversation_title = message[:120]
+                    audio_url = data.get("audio_url")
+                    if isinstance(audio_url, str):
+                        self.audioReady.emit(f"{self._base_url}{audio_url}")
+                    if data.get("audio_error"):
+                        self._set_status(str(data["audio_error"]))
+                    else:
+                        self._set_status("Готов принимать запросы")
+                self.messagesChanged.emit()
+                self._save_conversation()
+            self._set_busy(False)
+
+        self._request(
+            "/api/chat",
+            method="POST",
+            payload={
+                "messages": pending[-40:],
+                "audio_response": bool(audio_response or self._voice_enabled),
+                "model": self._llm_model,
+                "is_local_model": self._is_local_model,
+                "ollama_base_url": self._ollama_base_url,
+            },
+            callback=completed,
+        )
+
+    @Slot()
+    def newChat(self) -> None:
+        if self._busy:
+            return
+        archived_messages = [
+            {
+                "role": item["role"],
+                "content": item["content"],
+                **(
+                    {"tool_outputs": item["tool_outputs"]}
+                    if item.get("role") == "assistant"
+                    and isinstance(item.get("tool_outputs"), list)
+                    else {}
+                ),
+            }
+            for item in self._messages
+            if item.get("role") in {"user", "assistant"}
+        ]
+        if not archived_messages:
+            self._reset_conversation()
+            return
+        self._set_busy(True)
+        self._set_status("Сохраняю предыдущий чат…")
+
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            self._set_busy(False)
+            if error or data is None:
+                self._set_status(error or "Не удалось сохранить чат")
+                self.errorRaised.emit(error or "Не удалось сохранить чат")
+                return
+            self._reset_conversation()
+            self._set_status(
+                "Чат сохранён в кэш и память"
+                if data.get("vector_db_saved")
+                else "Чат сохранён в кэш; vector DB недоступна"
+            )
+
+        self._request(
+            "/api/chats/archive",
+            method="POST",
+            payload={
+                "session_id": self._session_id,
+                "title": self._conversation_title,
+                "messages": archived_messages,
+            },
+            callback=completed,
+        )
+
+    def _reset_conversation(self) -> None:
+        self._session_id = str(uuid.uuid4())
+        self._conversation_title = "Новый чат"
+        self._messages = []
+        self._settings.remove("conversation")
+        self.messagesChanged.emit()
+
+    @Slot(bool)
+    def setVoiceEnabled(self, enabled: bool) -> None:
+        self._voice_enabled = enabled
+        self._settings.setValue("voiceEnabled", enabled)
+        self.voiceEnabledChanged.emit()
+
+    @Slot(str, bool, str, str, str)
+    def applyModelSettings(
+        self,
+        llm_model: str,
+        is_local_model: bool,
+        ollama_base_url: str,
+        stt_model_url: str,
+        tts_model_url: str,
+    ) -> None:
+        llm_model = llm_model.strip()
+        ollama_base_url = ollama_base_url.strip()
+        stt_model_url = stt_model_url.strip()
+        tts_model_url = tts_model_url.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,128}", llm_model):
+            self._set_model_settings_status("Укажите корректный идентификатор LLM-модели")
+            return
+        if not self._is_http_url(ollama_base_url):
+            self._set_model_settings_status("Укажите корректный URL локального Ollama-сервера")
+            return
+        if (
+            len(stt_model_url) > 2048
+            or len(tts_model_url) > 2048
+            or not self._is_http_url(stt_model_url)
+            or not self._is_http_url(tts_model_url)
+        ):
+            self._set_model_settings_status("Для STT и TTS нужны корректные HTTP(S) URL моделей")
+            return
+
+        self._llm_model = llm_model
+        self._is_local_model = is_local_model
+        self._ollama_base_url = ollama_base_url.rstrip("/")
+        self._settings.setValue("llmModel", llm_model)
+        self._settings.setValue("isLocalModel", is_local_model)
+        self._settings.setValue("ollamaBaseUrl", self._ollama_base_url)
+        self._settings.sync()
+        self.modelSettingsChanged.emit()
+        self._send_speech_model_settings(stt_model_url, tts_model_url)
+
+    @staticmethod
+    def _is_http_url(value: str) -> bool:
+        parsed = urlsplit(value)
+        return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+    def _apply_saved_speech_models(self) -> None:
+        self._send_speech_model_settings(self._stt_model_url, self._tts_model_url)
+
+    def _send_speech_model_settings(self, stt_model_url: str, tts_model_url: str) -> None:
+        self._set_settings_busy(True)
+        self._set_model_settings_status("Загружаю и применяю речевые модели…")
+
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            self._set_settings_busy(False)
+            if error or data is None:
+                message = error or "Не удалось применить речевые модели"
+                self._set_model_settings_status(message)
+                self._set_status(message)
+                self.errorRaised.emit(message)
+                return
+            self._stt_model_url = stt_model_url
+            self._tts_model_url = tts_model_url
+            self._settings.setValue("sttModelUrl", stt_model_url)
+            self._settings.setValue("ttsModelUrl", tts_model_url)
+            self._settings.sync()
+            self.modelSettingsChanged.emit()
+            self._set_model_settings_status("Модели применены и сохранены")
+
+        self._request(
+            "/api/settings/models",
+            method="POST",
+            payload={
+                "stt_model_url": stt_model_url,
+                "tts_model_url": tts_model_url,
+            },
+            callback=completed,
+        )
+
+    @Slot(str)
+    def launchApp(self, name: str) -> None:
+        self._set_status(f"Запускаю {name}…")
+
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                message = error or "Не удалось запустить приложение"
+                self._set_status(message)
+                self.appLaunchResult.emit(message, False)
+                self.errorRaised.emit(message)
+                return
+            message = f'{data.get("application", name)} запущено · PID {data.get("pid", "—")}'
+            self._set_status(message)
+            self.appLaunchResult.emit(message, True)
+
+        self._request(
+            "/api/execute",
+            method="POST",
+            payload={"app_name": name},
+            callback=completed,
+        )
+
+    @Slot()
+    def startRecording(self) -> None:
+        if self._busy or self._recording:
+            return
+        self._recording = True
+        self.recordingChanged.emit()
+        self._set_status("Записываю 5 секунд…")
+        self._record_thread = _RecordThread(self)
+        self._record_thread.recorded.connect(self._on_recorded)
+        self._record_thread.failed.connect(self._on_record_failed)
+        self._record_thread.start()
+
+    def _on_recorded(self, path: str) -> None:
+        self._recording = False
+        self.recordingChanged.emit()
+        self._transcribe_file(path, auto_send=False)
+
+    def _on_record_failed(self, error: str) -> None:
+        self._recording = False
+        self.recordingChanged.emit()
+        self._set_status(f"Ошибка записи: {error}")
+        self.errorRaised.emit(f"Не удалось записать аудио: {error}")
+
+    @Slot(str)
+    def transcribeFile(self, path: str) -> None:
+        self._transcribe_file(path, auto_send=True)
+
+    def _transcribe_file(self, path: str, *, auto_send: bool) -> None:
+        if self._busy or self._recording:
+            return
+        audio_path = Path(QUrl(path).toLocalFile() if path.startswith("file:") else path)
+        if not audio_path.is_file():
+            self.errorRaised.emit("Аудиофайл не найден")
+            return
+        if audio_path.suffix.casefold() not in {".mp3", ".wav"}:
+            self.errorRaised.emit("Поддерживаются только файлы WAV и MP3")
+            return
+        try:
+            content = audio_path.read_bytes()
+        except OSError as exc:
+            self.errorRaised.emit(f"Не удалось прочитать аудиофайл: {exc}")
+            return
+        if not content or len(content) > 15 * 1024 * 1024:
+            self.errorRaised.emit("Аудиофайл пуст или превышает 15 МБ")
+            return
+        self._set_busy(True)
+        self._set_status("Распознаю речь…")
+
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            self._set_busy(False)
+            if error or data is None:
+                self._set_status(error or "Не удалось распознать речь")
+                self.errorRaised.emit(error or "Не удалось распознать речь")
+                return
+            text = data.get("text")
+            if not isinstance(text, str) or not text.strip():
+                self._set_status("В аудио не распознана речь")
+                self.errorRaised.emit("В аудио не распознана речь")
+                return
+            self._set_status("Речь распознана")
+            if auto_send:
+                self.sendMessage(text, True)
+            else:
+                self.transcriptionReady.emit(text.strip())
+
+        self._request(
+            "/api/transcribe",
+            method="POST",
+            upload=(audio_path.name, content),
+            callback=completed,
+        )
+
+    def _load_conversation(self) -> None:
+        raw = self._settings.value("conversation", "")
+        if not raw:
+            return
+        try:
+            conversation = json.loads(str(raw))
+            messages = conversation.get("messages", [])
+            if not isinstance(messages, list):
+                raise ValueError("messages must be a list")
+            self._messages = [
+                {
+                    "role": item["role"],
+                    "content": item["content"],
+                    "tool_outputs": [
+                        output
+                        for output in item.get("tool_outputs", [])
+                        if isinstance(output, dict)
+                    ] if isinstance(item.get("tool_outputs", []), list) else [],
+                }
+                for item in messages
+                if isinstance(item, dict)
+                and item.get("role") in {"user", "assistant"}
+                and isinstance(item.get("content"), str)
+            ]
+            self._session_id = str(conversation.get("session_id") or self._session_id)
+            self._conversation_title = str(conversation.get("title") or self._conversation_title)
+        except (json.JSONDecodeError, TypeError, ValueError, KeyError):
+            logger.warning("Ignoring invalid saved conversation")
+            self._settings.remove("conversation")
+
+    def _save_conversation(self) -> None:
+        value = {
+            "session_id": self._session_id,
+            "title": self._conversation_title,
+            "messages": [
+                {
+                    "role": item["role"],
+                    "content": item["content"],
+                    **(
+                        {"tool_outputs": item["tool_outputs"]}
+                        if isinstance(item.get("tool_outputs"), list)
+                        else {}
+                    ),
+                }
+                for item in self._messages
+                if item.get("role") in {"user", "assistant"}
+            ],
+        }
+        self._settings.setValue("conversation", json.dumps(value, ensure_ascii=False))
+
+    def shutdown(self) -> None:
+        if self._record_thread and self._record_thread.isRunning():
+            self._record_thread.wait(2000)

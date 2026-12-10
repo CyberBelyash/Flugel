@@ -1,44 +1,41 @@
-# Secrets and local configuration
-.env
-.env.*
-!.env.example
-
-# Python bytecode and packaging
+# Python
 __pycache__/
 *.py[cod]
-*.pyd
-build/
-dist/
-*.egg-info/
+*$py.class
+*.so
 
 # Virtual environments
 .venv/
 venv/
 env/
-ENV/
 
-# Test and coverage output
-.pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
-
-# IDE and editor state
+# IDE
 .idea/
 .vscode/
+*.swp
 
-# Runtime logs
+# Модели (большие файлы)
+models/
+*.pt
+*.onnx
+*.bin
+
+# Генерируемые данные
+chroma_db/
+logs/
 *.log
-**/logs/
+data/llm_cache.json
+data/llm_cache.json.txt
+data/whitelist.json
 
-# Generated model and vector database data
-**/chroma_db/
-**/test_chroma/
-*.sqlite3
-*.db
+# Секреты
+.env
+.env.local
 
-# Persistent LLM response cache (keep application config apps.json tracked)
-Flugel_logs_cache/data/llm_cache.json
+# Тестовые скрипты (временные)
+test_orchestrator.py
+test_tts.py
+test_wake.py
 
-# Generated downloadable speech responses
-Flugel_python_webui/data/voice_responses/
+# TTS кэш
+flugel_tts/

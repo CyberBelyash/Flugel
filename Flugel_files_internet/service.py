@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field
@@ -29,6 +29,10 @@ class WebSearchRequest(BaseModel):
     query: str
 
 
+class WebFetchRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class FileSearchRequest(BaseModel):
     query: str = Field(min_length=1)
     k: int = Field(default=5, ge=1, le=10)
@@ -36,6 +40,9 @@ class FileSearchRequest(BaseModel):
 
 class WorkspaceUsageRequest(BaseModel):
     paths: list[str] = Field(default_factory=list, max_length=100)
+    operations: dict[str, Literal["nothing", "read", "create", "update", "delete"]] = Field(
+        default_factory=dict,
+    )
 
 
 @app.get("/health")
@@ -78,6 +85,15 @@ async def web_search(request: Request, body: WebSearchRequest) -> dict[str, Any]
     return result.model_dump()
 
 
+@app.post("/web/fetch")
+async def web_fetch(request: Request, body: WebFetchRequest) -> dict[str, Any]:
+    result = await request.app.state.registry.execute(
+        "web_fetch",
+        {"url": body.url},
+    )
+    return result.model_dump()
+
+
 @app.post("/memory")
 async def memory_operation(request: Request, params: dict[str, Any]) -> dict[str, Any]:
     result = await request.app.state.registry.execute("memory", params)
@@ -100,4 +116,9 @@ def mark_workspace_usage(
     file_index = request.app.state.registry.file_index
     if file_index is None:
         return {"used_count": 0}
-    return {"used_count": file_index.mark_last_used_paths(body.paths)}
+    return {
+        "used_count": file_index.mark_last_used_paths(
+            body.paths,
+            body.operations,
+        )
+    }

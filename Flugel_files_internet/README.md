@@ -29,15 +29,20 @@ python -m uvicorn service:app --host 127.0.0.1 --port 8003
 | Метод и путь | Назначение |
 | --- | --- |
 | `GET /health` | Проверка состояния процесса |
-| `GET /tools` | Схемы для `file_crud`, `web_search`, `memory` |
+| `GET /tools` | Схемы для `file_crud`, `web_search`, `web_fetch`, `memory` |
 | `POST /file/search` | Найти файл в workspace по имени и смыслу содержимого через Chroma |
 | `POST /file` | Вызов `FileCRUD.execute(params)` |
 | `POST /web/search` | Поиск и извлечение текста страниц по `query` |
+| `POST /web/fetch` | Извлечь только текст страницы по публичному HTTP(S) `url` |
 | `POST /memory` | Вызов векторной памяти через `operation` |
-| `GET /workspace/points` | Точки workspace-файлов, metadata, превью и last-use |
+| `GET /workspace/points` | Точки индекса и список элементов проводника с действиями для раскраски |
 | `POST /workspace/usage` | Обновить пути файлов из последнего model tool-call |
 
 Swagger UI доступен на `http://127.0.0.1:8003/docs`.
+
+Для точечного чтения страницы отправьте `{"url":"https://example.com/article"}` в `POST /web/fetch`. Сервис возвращает извлечённый текст, итоговый URL и его длину; приватные и локальные адреса запрещены.
+
+`GET /workspace/points` также возвращает `files`: дерево файлов и папок относительно корня workspace. Для индексированных файлов указан `action` (`nothing`, `read`, `create`, `update` или `delete`); прочие файлы показываются с действием `nothing`. Секреты и служебные каталоги, исключённые индексатором, в проводнике не отображаются.
 
 Пример поиска:
 

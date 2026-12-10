@@ -22,7 +22,7 @@
     {
       "name": "Google Chrome",
       "executables": ["chrome.exe", "chrome"],
-      "paths": ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"],
+      "paths": ["C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"],
       "enabled": true
     },
     {

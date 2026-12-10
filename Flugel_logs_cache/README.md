@@ -31,7 +31,7 @@ python -m uvicorn service:app --host 127.0.0.1 --port 8002
 | `POST /conversations/archive` | Бессрочно записать транскрипт завершённого чата |
 | `POST /apps/check` | Проверить приложение по общему allowlist |
 
-Completion-ключ вычисляется из сериализованных `messages` и `tools`. Cache hit не обращается к LLM. При cache miss запрос отправляется в `FLUGEL_LLM_URL/completion`, а ответ сохраняется на диск.
+Completion-ключ вычисляется из сериализованных `messages`, `tools` и идентификатора модели. Cache hit не обращается к LLM. При cache miss запрос с выбранной моделью отправляется в `FLUGEL_LLM_URL/completion`, а ответ сохраняется на диск.
 
 Пример архивирования:
 

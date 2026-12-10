@@ -44,6 +44,8 @@ python -m uvicorn service:app --host 127.0.0.1 --port 8006
 
 Completion возвращает поле `message` в формате OpenRouter; если модель решила вызвать инструмент, в нём присутствует `tool_calls`. Реальное исполнение инструментов выполняет Router, не LLM-сервис.
 
+Для `/chat` и `/completion` можно передать `model`, `is_local_model` и `ollama_base_url`. При `is_local_model: false` (по умолчанию) работает OpenRouter и выбирается идентификатор модели из `model`/`FLUGEL_LLM_MODEL`. При `is_local_model: true` запрос выполняется через `ChatOllama`; `model` принимает тег установленной модели, например `llama3.1:8b`, а `ollama_base_url` по умолчанию равен `http://localhost:11434`. В локальном режиме `OPENROUTER_API_KEY` не требуется.
+
 ## Прямой вызов Python
 
 `llm_functions.llm_message(system_prompt, user_prompt)` и `llm_functions.llm_completion(messages, tools)` декорированы `@isolated_process`. Вызов возвращает `(manager, task_id)`, результат читается через `manager.get_result(task_id, timeout=...)`; после получения результатов вызывайте `manager.cleanup()`.

@@ -1,9 +1,11 @@
 import logging
 import asyncio
+import ipaddress
+import socket
 from typing import Optional, Dict, Any, List
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from modules.web.providers import SearchProvider, DDGSProvider, BraveProvider, SearchResult
-import httpx
+import requests
 import trafilatura
 from pydantic import BaseModel
 import hashlib
@@ -69,38 +71,88 @@ class WebModule:
             return []
 
     async def fetch(self, url: str) -> WebFetchResult:
-        """Загружает страницу и извлекает основной текст."""
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return WebFetchResult(url=url, error="Разрешены только http/https")
+        return await asyncio.to_thread(self.fetch_page_text, url)
 
+    def fetch_page_text(self, url: str) -> WebFetchResult:
+        """Fetch public HTTP pages with requests and extract plain text."""
+        current_url = url
         try:
-            async with httpx.AsyncClient(
-                timeout=self.config.fetch_timeout,
-                follow_redirects=True,
-                headers={"User-Agent": self.config.user_agent},
-            ) as client:
-                resp = await client.get(url)
-                resp.raise_for_status()
-                html = resp.text
-        except Exception as e:
-            logger.warning(f"Fetch failed {url}: {e}")
-            return WebFetchResult(url=url, error=str(e))
+            with requests.Session() as session:
+                session.trust_env = False
+                for _ in range(6):
+                    self._validate_public_url(current_url)
+                    response = session.get(
+                        current_url,
+                        timeout=self.config.fetch_timeout,
+                        headers={"User-Agent": self.config.user_agent},
+                        allow_redirects=False,
+                        stream=True,
+                    )
+                    if response.is_redirect or response.is_permanent_redirect:
+                        location = response.headers.get("Location")
+                        response.close()
+                        if not location:
+                            raise ValueError("Redirect response is missing Location")
+                        current_url = urljoin(current_url, location)
+                        continue
 
-        # извлекаем в отдельном потоке (trafilatura CPU-bound)
-        extracted = await asyncio.to_thread(self._extract, html, url)
+                    with response:
+                        response.raise_for_status()
+                        body = bytearray()
+                        for chunk in response.iter_content(64 * 1024):
+                            body.extend(chunk)
+                            if len(body) > 5_000_000:
+                                raise ValueError("Page exceeds the 5 MB download limit")
+                        html = bytes(body).decode(
+                            response.encoding or "utf-8",
+                            errors="replace",
+                        )
+                    content = trafilatura.extract(
+                        html,
+                        url=current_url,
+                        output_format="txt",
+                        include_comments=False,
+                        include_tables=True,
+                        favor_precision=True,
+                    )
+                    if not content or not content.strip():
+                        return WebFetchResult(
+                            url=current_url,
+                            error="Не удалось извлечь текст страницы",
+                        )
+                    content = content[: self.config.max_content_chars]
+                    return WebFetchResult(
+                        url=current_url,
+                        content=content,
+                        content_length=len(content),
+                    )
+                raise ValueError("Too many redirects")
+        except (requests.RequestException, ValueError, OSError) as exc:
+            return WebFetchResult(url=current_url, error=str(exc))
 
-        if extracted is None or not extracted.strip():
-            return WebFetchResult(url=url, error="Не удалось извлечь контент", content_length=0)
-
-        if len(extracted) > self.config.max_content_chars:
-            extracted = extracted[: self.config.max_content_chars] + "\n\n[...обрезано]"
-
-        return WebFetchResult(
-            url=url,
-            content=extracted,
-            content_length=len(extracted),
-        )
+    @staticmethod
+    def _validate_public_url(url: str) -> None:
+        parsed = urlparse(url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("Only public http/https URLs are allowed")
+        try:
+            addresses = {
+                ipaddress.ip_address(item[4][0])
+                for item in socket.getaddrinfo(
+                    parsed.hostname,
+                    parsed.port,
+                    type=socket.SOCK_STREAM,
+                )
+            }
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Could not resolve page host: {parsed.hostname}") from exc
+        if not addresses or any(not address.is_global for address in addresses):
+            raise ValueError("Private and local network addresses are not allowed")
 
     def _extract(self, html: str, url: str) -> Optional[str]:
         """Синхронное извлечение через Trafilatura."""

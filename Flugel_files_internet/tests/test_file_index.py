@@ -112,7 +112,7 @@ def test_visualization_returns_metadata_and_last_used_state(tmp_path):
     vector_db = FakeVectorDB()
     index = WorkspaceFileIndex(tmp_path, vector_db)
     index.rebuild()
-    index.mark_last_used_paths([str(source)])
+    index.mark_last_used_paths([str(source)], {str(source): "update"})
 
     result = index.visualization()
 
@@ -120,7 +120,48 @@ def test_visualization_returns_metadata_and_last_used_state(tmp_path):
     assert result["used_count"] == 1
     point = result["points"][0]
     assert point["used"] is True
+    assert point["action"] == "update"
     assert point["metadata"]["relative_path"] == "notes.md"
     assert point["preview"] == "A searchable project note"
     assert 0 <= point["x"] <= 1
     assert 0 <= point["y"] <= 1
+
+
+def test_visualization_marks_unmodified_files_as_nothing(tmp_path):
+    source = tmp_path / "quiet.md"
+    source.write_text("No recent action", encoding="utf-8")
+    index = WorkspaceFileIndex(tmp_path, FakeVectorDB())
+    index.rebuild()
+
+    point = index.visualization()["points"][0]
+
+    assert point["used"] is False
+    assert point["action"] == "nothing"
+
+
+def test_visualization_lists_workspace_entries_with_index_actions(tmp_path):
+    source = tmp_path / "notes" / "plan.md"
+    source.parent.mkdir()
+    source.write_text("A searchable project plan", encoding="utf-8")
+    image = tmp_path / "notes" / "diagram.png"
+    image.write_bytes(b"image")
+    secret = tmp_path / ".env"
+    secret.write_text("SECRET=value", encoding="utf-8")
+    generated = tmp_path / ".git"
+    generated.mkdir()
+    (generated / "config").write_text("git config", encoding="utf-8")
+
+    index = WorkspaceFileIndex(tmp_path, FakeVectorDB())
+    index.rebuild()
+    index.mark_last_used_paths([str(source)], {str(source): "update"})
+
+    entries = index.visualization()["files"]
+    by_path = {entry["relative_path"]: entry for entry in entries}
+
+    assert by_path["notes"]["is_directory"] is True
+    assert by_path["notes/plan.md"]["action"] == "update"
+    assert by_path["notes/plan.md"]["indexed"] is True
+    assert by_path["notes/diagram.png"]["action"] == "nothing"
+    assert by_path["notes/diagram.png"]["indexed"] is False
+    assert ".env" not in by_path
+    assert ".git/config" not in by_path

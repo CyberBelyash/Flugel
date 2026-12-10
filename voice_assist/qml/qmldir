@@ -1,0 +1,6 @@
+singleton Theme 1.0 Theme.qml
+MainScreen 1.0 MainScreen.qml
+ApplicationsScreen 1.0 ApplicationsScreen.qml
+DocumentsScreen 1.0 DocumentsScreen.qml
+LogsScreen 1.0 LogsScreen.qml
+SettingsScreen 1.0 SettingsScreen.qml

@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import AnyHttpUrl, BaseModel, Field
 
-from llm_functions import llm_completion, llm_message, llm_transcribe
+from llm_functions import DEFAULT_MODEL, llm_completion, llm_message, llm_transcribe
 
 
 app = FastAPI(title="Flugel LLM Service")
@@ -18,12 +18,18 @@ class ChatRequest(BaseModel):
     system_prompt: str
     user_prompt: str
     timeout_seconds: float = Field(default=120, gt=0, le=600)
+    model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=128)
+    is_local_model: bool = False
+    ollama_base_url: AnyHttpUrl = "http://localhost:11434"
 
 
 class CompletionRequest(BaseModel):
     messages: list[dict[str, Any]] = Field(min_length=1)
     tools: list[dict[str, Any]] = Field(min_length=1)
     timeout_seconds: float = Field(default=150, gt=0, le=600)
+    model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=128)
+    is_local_model: bool = False
+    ollama_base_url: AnyHttpUrl = "http://localhost:11434"
 
 
 @app.get("/health")
@@ -33,10 +39,16 @@ def health() -> dict[str, str]:
 
 @app.post("/chat")
 def chat(request: ChatRequest) -> dict[str, Any]:
-    if not os.getenv("OPENROUTER_API_KEY"):
+    if not request.is_local_model and not os.getenv("OPENROUTER_API_KEY"):
         raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured")
 
-    manager, task_id = llm_message(request.system_prompt, request.user_prompt)
+    manager, task_id = llm_message(
+        request.system_prompt,
+        request.user_prompt,
+        request.model,
+        request.is_local_model,
+        str(request.ollama_base_url).rstrip("/"),
+    )
     try:
         content, reasoning_details = manager.get_result(
             task_id,
@@ -56,10 +68,16 @@ def chat(request: ChatRequest) -> dict[str, Any]:
 
 @app.post("/completion")
 def completion(request: CompletionRequest) -> dict[str, Any]:
-    if not os.getenv("OPENROUTER_API_KEY"):
+    if not request.is_local_model and not os.getenv("OPENROUTER_API_KEY"):
         raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured")
 
-    manager, task_id = llm_completion(request.messages, request.tools)
+    manager, task_id = llm_completion(
+        request.messages,
+        request.tools,
+        request.model,
+        request.is_local_model,
+        str(request.ollama_base_url).rstrip("/"),
+    )
     try:
         message = manager.get_result(task_id, timeout=request.timeout_seconds)
         return {"message": message}

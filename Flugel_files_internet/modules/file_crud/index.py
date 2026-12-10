@@ -28,6 +28,7 @@ class WorkspaceFileIndex:
     def __init__(self, workspace_root: Path, vector_db: VectorDB):
         self.workspace_root = workspace_root.resolve()
         self._last_used_ids: set[str] = set()
+        self._last_action_by_id: dict[str, str] = {}
         self.collection = vector_db.client.get_or_create_collection(
             name=self.COLLECTION_NAME,
         )
@@ -138,13 +139,30 @@ class WorkspaceFileIndex:
             data={"query": query, "results": results},
         )
 
-    def mark_last_used_paths(self, paths: list[str]) -> int:
+    def mark_last_used_paths(
+        self,
+        paths: list[str],
+        operations: dict[str, str] | None = None,
+    ) -> int:
         used_ids = set()
+        actions_by_path = {
+            str(resolved).casefold(): action
+            for raw_path, action in (operations or {}).items()
+            if action in {"nothing", "read", "create", "update", "delete"}
+            and (resolved := self._resolve_path(raw_path)) is not None
+        }
+        last_actions = {}
         for raw_path in paths:
             path = self._resolve_path(raw_path)
             if path is not None and self._is_indexable(path):
-                used_ids.add(self._document_id(path))
+                document_id = self._document_id(path)
+                used_ids.add(document_id)
+                last_actions[document_id] = actions_by_path.get(
+                    str(path).casefold(),
+                    "read",
+                )
         self._last_used_ids = used_ids
+        self._last_action_by_id = last_actions
         return len(used_ids)
 
     def visualization(self) -> dict[str, Any]:
@@ -156,12 +174,18 @@ class WorkspaceFileIndex:
         metadatas = records.get("metadatas", []) or []
         documents = records.get("documents", []) or []
         embeddings = records.get("embeddings")
+        indexed_paths = {
+            str(metadata.get("relative_path", "")).casefold(): metadata
+            for metadata in metadatas
+            if isinstance(metadata, dict)
+        }
         if not document_ids:
             return {
                 "workspace": str(self.workspace_root),
                 "total": 0,
                 "used_count": 0,
                 "points": [],
+                "files": self._workspace_entries(indexed_paths),
             }
 
         vectors = np.asarray(embeddings, dtype=np.float32)
@@ -182,11 +206,13 @@ class WorkspaceFileIndex:
             metadata = metadatas[index] if index < len(metadatas) else {}
             document = documents[index] if index < len(documents) else ""
             used = document_id in self._last_used_ids
+            action = self._last_action_by_id.get(document_id, "nothing")
             points.append({
                 "id": document_id,
                 "x": float(normalized[index, 0]),
                 "y": float(normalized[index, 1]),
                 "used": used,
+                "action": action,
                 "metadata": metadata,
                 "preview": document[:240] if isinstance(document, str) else "",
             })
@@ -197,7 +223,66 @@ class WorkspaceFileIndex:
             "total": len(points),
             "used_count": sum(point["used"] for point in points),
             "points": points,
+            "files": self._workspace_entries(indexed_paths),
         }
+
+    def _workspace_entries(
+        self,
+        indexed_paths: dict[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        entries = []
+        for current_root, directories, filenames in os.walk(self.workspace_root):
+            directories[:] = sorted(
+                name
+                for name in directories
+                if name.casefold() not in self.EXCLUDED_DIRECTORIES
+                and not (Path(current_root) / name).is_symlink()
+            )
+            current_path = Path(current_root)
+            for name in directories:
+                path = current_path / name
+                relative_path = path.relative_to(self.workspace_root).as_posix()
+                entries.append({
+                    "name": name,
+                    "relative_path": relative_path,
+                    "depth": len(Path(relative_path).parts) - 1,
+                    "is_directory": True,
+                    "action": "nothing",
+                    "indexed": False,
+                })
+
+            for name in sorted(filenames, key=str.casefold):
+                path = current_path / name
+                if (
+                    path.is_symlink()
+                    or name.casefold() in self.EXCLUDED_NAMES
+                    or name.casefold() == ".env"
+                    or name.casefold().startswith(".env.")
+                    or path.suffix.casefold() in self.EXCLUDED_SUFFIXES
+                ):
+                    continue
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                relative_path = path.relative_to(self.workspace_root).as_posix()
+                indexed = indexed_paths.get(relative_path.casefold())
+                document_id = self._document_id(path)
+                entries.append({
+                    "name": name,
+                    "relative_path": relative_path,
+                    "depth": len(Path(relative_path).parts) - 1,
+                    "is_directory": False,
+                    "size": stat.st_size,
+                    "mtime_ns": stat.st_mtime_ns,
+                    "action": (
+                        self._last_action_by_id.get(document_id, "nothing")
+                        if indexed is not None
+                        else "nothing"
+                    ),
+                    "indexed": indexed is not None,
+                })
+        return entries
 
     def _walk_files(self):
         indexed = 0

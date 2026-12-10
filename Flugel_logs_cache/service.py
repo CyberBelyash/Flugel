@@ -17,11 +17,27 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SERVICE_ROOT = Path(__file__).resolve().parent
 LLM_URL = os.getenv("FLUGEL_LLM_URL", "http://127.0.0.1:8006").rstrip("/")
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
+DEFAULT_LLM_MODEL = os.getenv(
+    "FLUGEL_LLM_MODEL",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+)
 
 
-def _completion_cache_key(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> str:
+def _completion_cache_key(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    model: str = DEFAULT_LLM_MODEL,
+    is_local_model: bool = False,
+    ollama_base_url: str = "http://localhost:11434",
+) -> str:
     serialized = json.dumps(
-        {"messages": messages, "tools": tools},
+        {
+            "messages": messages,
+            "tools": tools,
+            "model": model,
+            "is_local_model": is_local_model,
+            "ollama_base_url": ollama_base_url,
+        },
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -55,17 +71,24 @@ class ChatRequest(BaseModel):
     system_prompt: str
     user_prompt: str
     timeout_seconds: float = Field(default=120, gt=0, le=600)
+    model: str = Field(default=DEFAULT_LLM_MODEL)
+    is_local_model: bool = False
+    ollama_base_url: str = "http://localhost:11434"
 
 
 class CompletionRequest(BaseModel):
     messages: list[dict[str, Any]] = Field(min_length=1)
     tools: list[dict[str, Any]] = Field(min_length=1)
     timeout_seconds: float = Field(default=150, gt=0, le=600)
+    model: str = Field(default=DEFAULT_LLM_MODEL)
+    is_local_model: bool = False
+    ollama_base_url: str = "http://localhost:11434"
 
 
 class ArchiveMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=20000)
+    tool_outputs: list[dict[str, Any]] | None = None
 
 
 class ArchiveRequest(BaseModel):
@@ -106,7 +129,17 @@ def check_application(request: AppCheckRequest) -> dict[str, Any]:
 @app.post("/chat")
 async def chat(request: ChatRequest) -> dict[str, Any]:
     cache_key = hashlib.md5(
-        (request.system_prompt + request.user_prompt).encode("utf-8")
+        json.dumps(
+            {
+                "system_prompt": request.system_prompt,
+                "user_prompt": request.user_prompt,
+                "model": request.model,
+                "is_local_model": request.is_local_model,
+                "ollama_base_url": request.ollama_base_url,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
     ).hexdigest()
     cached_content = app.state.llm_cache.get(cache_key)
     if cached_content is not None:
@@ -119,6 +152,9 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
                 "system_prompt": request.system_prompt,
                 "user_prompt": request.user_prompt,
                 "timeout_seconds": request.timeout_seconds,
+                "model": request.model,
+                "is_local_model": request.is_local_model,
+                "ollama_base_url": request.ollama_base_url,
             },
             timeout=request.timeout_seconds + 5,
         )
@@ -145,7 +181,13 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
 
 @app.post("/completion")
 async def completion(request: CompletionRequest) -> dict[str, Any]:
-    cache_key = _completion_cache_key(request.messages, request.tools)
+    cache_key = _completion_cache_key(
+        request.messages,
+        request.tools,
+        request.model,
+        request.is_local_model,
+        request.ollama_base_url,
+    )
     cached_message = app.state.llm_cache.get(cache_key)
     if cached_message is not None:
         return {"message": cached_message, "cached": True}
@@ -157,6 +199,9 @@ async def completion(request: CompletionRequest) -> dict[str, Any]:
                 "messages": request.messages,
                 "tools": request.tools,
                 "timeout_seconds": request.timeout_seconds,
+                "model": request.model,
+                "is_local_model": request.is_local_model,
+                "ollama_base_url": request.ollama_base_url,
             },
             timeout=request.timeout_seconds + 5,
         )
@@ -231,7 +276,10 @@ async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
 
 @app.post("/conversations/archive")
 def archive_conversation(request: ArchiveRequest) -> dict[str, Any]:
-    messages = [message.model_dump() for message in request.messages]
+    messages = [
+        message.model_dump(exclude_none=True)
+        for message in request.messages
+    ]
     transcript = "\n\n".join(
         f"{message['role']}: {message['content']}"
         for message in messages

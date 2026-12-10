@@ -61,19 +61,49 @@ def test_completion_miss_calls_llm_api_and_caches_response(monkeypatch):
         async def post(self, url, json, timeout):
             assert url == "http://llm-api/completion"
             assert json["messages"][-1]["content"] == "question"
+            assert json["model"] == "openai/gpt-4o-mini"
+            assert json["is_local_model"] is False
+            assert json["ollama_base_url"] == "http://localhost:11434"
             return FakeResponse()
 
     monkeypatch.setattr(service.app.state, "http_client", FakeClient(), raising=False)
     messages = [{"role": "user", "content": "question"}]
     tools = [{"type": "function", "function": {"name": "web_search"}}]
 
-    result = asyncio.run(service.completion(service.CompletionRequest(messages=messages, tools=tools)))
+    request = service.CompletionRequest(
+        messages=messages,
+        tools=tools,
+        model="openai/gpt-4o-mini",
+    )
+    result = asyncio.run(service.completion(request))
 
     assert result == {"message": llm_message, "cached": False}
     cache_key, cached_value, _ = cache.last_set
-    assert cache_key == service._completion_cache_key(messages, tools)
+    assert cache_key == service._completion_cache_key(messages, tools, "openai/gpt-4o-mini")
     assert cached_value == llm_message
     assert cache.saved
+
+
+def test_completion_cache_key_is_model_specific():
+    messages = [{"role": "user", "content": "question"}]
+    tools = [{"type": "function"}]
+
+    assert service._completion_cache_key(messages, tools, "model-a") != (
+        service._completion_cache_key(messages, tools, "model-b")
+    )
+
+
+def test_completion_cache_key_is_backend_specific():
+    messages = [{"role": "user", "content": "question"}]
+    tools = [{"type": "function"}]
+
+    assert service._completion_cache_key(messages, tools) != (
+        service._completion_cache_key(
+            messages,
+            tools,
+            is_local_model=True,
+        )
+    )
 
 
 def test_archive_saves_full_conversation_without_expiration(monkeypatch):
@@ -84,7 +114,15 @@ def test_archive_saves_full_conversation_without_expiration(monkeypatch):
         title="Planning",
         messages=[
             service.ArchiveMessage(role="user", content="Make a plan"),
-            service.ArchiveMessage(role="assistant", content="Here is a plan"),
+            service.ArchiveMessage(
+                role="assistant",
+                content="Here is a plan",
+                tool_outputs=[{
+                    "function": "file_search",
+                    "arguments": {"query": "plan"},
+                    "output": {"success": True},
+                }],
+            ),
         ],
     )
 
@@ -96,6 +134,11 @@ def test_archive_saves_full_conversation_without_expiration(monkeypatch):
     assert cache.saved is True
     assert cache_key == "conversation:chat-123"
     assert archive["transcript"] == "user: Make a plan\n\nassistant: Here is a plan"
+    assert archive["messages"][1]["tool_outputs"] == [{
+        "function": "file_search",
+        "arguments": {"query": "plan"},
+        "output": {"success": True},
+    }]
 
 
 def test_transcription_cache_miss_calls_llm_api_and_saves_text(monkeypatch):

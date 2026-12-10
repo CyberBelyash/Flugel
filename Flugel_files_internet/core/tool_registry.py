@@ -58,6 +58,23 @@ class ToolRegistry:
                     }
                 }
             },
+            "web_fetch": {
+                "instance": web,
+                "schema": {
+                    "name": "web_fetch",
+                    "description": "Загружает страницу по URL и возвращает только её текстовое содержимое.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {
+                                "type": "string",
+                                "description": "Публичный URL страницы с http:// или https://",
+                            }
+                        },
+                        "required": ["url"],
+                    },
+                },
+            },
             "memory": {
                 "instance": vector_db,
                 "schema": {
@@ -118,6 +135,18 @@ class ToolRegistry:
         if tool_name == "web_search":
             result_data = await instance.search_and_fetch(params.get("query", ""))
             return OperationResult(success=True, operation="web_search", data=result_data)
+        elif tool_name == "web_fetch":
+            result = await instance.fetch(params.get("url", ""))
+            return OperationResult(
+                success=result.error is None,
+                operation="web_fetch",
+                data={
+                    "url": result.url,
+                    "content": result.content,
+                    "content_length": result.content_length,
+                },
+                error=result.error,
+            )
         elif tool_name == "file_crud":
             result = instance.execute(params)
             if result.success and self.file_index is not None:

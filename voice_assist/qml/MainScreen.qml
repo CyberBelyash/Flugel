@@ -30,14 +30,6 @@ Item {
             color: Theme.bgPanel
             border.color: Theme.border
 
-            Image {
-                anchors.fill: parent
-                anchors.margins: 1
-                source: "chat_edges_overlay.png"
-                fillMode: Image.Stretch
-                smooth: true
-            }
-
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 20

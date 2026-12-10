@@ -8,16 +8,6 @@ Item {
     id: screen
     property var controller
 
-    readonly property var serviceNames: [
-        { key: "router", label: "Маршрутизатор" },
-        { key: "executor", label: "Запуск приложений" },
-        { key: "llm", label: "LLM" },
-        { key: "logs_cache", label: "LLM + кэш" },
-        { key: "files_internet", label: "Файлы и интернет" },
-        { key: "stt", label: "Распознавание речи" },
-        { key: "tts", label: "Синтез речи" }
-    ]
-
     FileDialog {
         id: audioPicker
         title: "Выберите аудиофайл"
@@ -39,6 +29,14 @@ Item {
             radius: 16
             color: Theme.bgPanel
             border.color: Theme.border
+
+            Image {
+                anchors.fill: parent
+                anchors.margins: 1
+                source: "chat_edges_overlay.png"
+                fillMode: Image.Stretch
+                smooth: true
+            }
 
             ColumnLayout {
                 anchors.fill: parent
@@ -360,154 +358,6 @@ Item {
             }
         }
 
-        ColumnLayout {
-            Layout.preferredWidth: 270
-            Layout.maximumWidth: 320
-            Layout.fillHeight: true
-            spacing: 16
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 310
-                radius: 16
-                color: Theme.bgPanel
-                border.color: Theme.border
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 10
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: "Сервисы"
-                            color: Theme.textMain
-                            font.pixelSize: 15
-                            font.bold: true
-                        }
-                        Label {
-                            text: Object.values(screen.controller.services).filter(function(s) { return s }).length
-                                  + " / " + screen.serviceNames.length
-                            color: Theme.textMuted
-                            font.pixelSize: 10
-                        }
-                    }
-                    Repeater {
-                        model: screen.serviceNames
-                        delegate: RowLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Rectangle {
-                                width: 7
-                                height: 7
-                                radius: 4
-                                color: screen.controller.services[modelData.key] ? Theme.success : Theme.error
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: modelData.label
-                                color: Theme.textMuted
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                text: screen.controller.services[modelData.key] ? "онлайн" : "нет связи"
-                                color: screen.controller.services[modelData.key] ? Theme.success : Theme.error
-                                font.pixelSize: 9
-                            }
-                        }
-                    }
-                    Item { Layout.fillHeight: true }
-                    Button {
-                        Layout.fillWidth: true
-                        text: "Обновить статус"
-                        onClicked: screen.controller.refreshHealth()
-                        background: Rectangle {
-                            radius: 8
-                            color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: Theme.textMuted
-                            font.pixelSize: 11
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: 16
-                color: Theme.bgPanel
-                border.color: Theme.border
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 10
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: "Разрешённые приложения"
-                            color: Theme.textMain
-                            font.pixelSize: 14
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                        }
-                        Button {
-                            text: "Все →"
-                            onClicked: {
-                                var window = screen.Window.window
-                                if (window) window.activePage = 1
-                            }
-                            background: Rectangle { color: "transparent" }
-                            contentItem: Label {
-                                text: parent.text
-                                color: Theme.accentHi
-                                font.pixelSize: 10
-                            }
-                        }
-                    }
-                    ListView {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        spacing: 8
-                        model: screen.controller.apps.slice(0, 5)
-                        delegate: RowLayout {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Label {
-                                Layout.fillWidth: true
-                                text: modelData.name
-                                color: Theme.textMuted
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                            }
-                            Button {
-                                text: "Запуск"
-                                onClicked: screen.controller.launchApp(modelData.name)
-                                background: Rectangle {
-                                    radius: 7
-                                    color: parent.hovered ? Theme.accent : Theme.bgDark
-                                }
-                                contentItem: Label {
-                                    text: parent.text
-                                    color: Theme.textMain
-                                    font.pixelSize: 9
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     Connections {

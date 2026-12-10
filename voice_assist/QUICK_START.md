@@ -1,17 +1,11 @@
 
-## 1. Клонировать и уст зависимости
+## 1. Установить зависимости
 
-```bash
-git clone https://github.com/CyberBelyash/Flugel.git
-cd Flugel/voice_assist
+Из корня репозитория установите зависимости в Conda-окружение `flugel`:
 
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# Linux/macOS:
-source .venv/bin/activate
-
-pip install -r requirements.txt
+```powershell
+conda run -n flugel python -m pip install -r requirements.txt
+```
 
 ## 2. Модели речи
 
@@ -40,12 +34,11 @@ voice_assist/
     │   └── ivector/
     └── v5_ru.pt
 
-## 3. Настроить .env
-bash
+## 3. Настроить ключ OpenRouter
 
-cp .env.example .env
-
-Открой .env и вставь ключ OpenRouter 
+Задайте `OPENROUTER_API_KEY` в окружении или добавьте его в локальный `.env`
+в корне репозитория. Не добавляйте `.env` в Git. Для локальной модели
+Ollama ключ OpenRouter не нужен.
 
 ## 4. Запустить интерфейс
 

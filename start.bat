@@ -24,7 +24,7 @@ if not defined FLUGEL_CONDA (
 if errorlevel 1 (
     echo The flugel conda environment is missing a required Qt, API, speech, or local LLM package.
     echo Install dependencies with:
-    echo conda run -n flugel python -m pip install -r voice_assist\requirements.txt
+    echo conda run -n flugel python -m pip install -r requirements.txt
     pause
     exit /b 1
 )

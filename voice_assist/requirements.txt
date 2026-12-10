@@ -1,0 +1,37 @@
+
+# Python 3.10+ (рекомендуется 3.11 или 3.12)
+
+#GUI (Qt6)
+PySide6>=6.6,<6.9
+
+#Аудио (STT)
+vosk>=0.3.45
+sounddevice>=0.4.6
+numpy>=1.24,<2.2
+soundfile>=0.12.1
+
+#TTS (Silero)
+torch>=2.0,<2.6
+torchaudio>=2.0,<2.6
+
+# LLM (OpenRouter)
+requests>=2.31
+python-dotenv>=1.0
+
+#Схемы данных
+pydantic>=2.5,<3.0
+
+#WebSearch
+httpx>=0.25
+trafilatura>=1.6
+ddgs>=0.1
+
+#VectorDB (память)
+chromadb>=0.5,<0.7
+sentence-transformers>=2.2,<4.0
+
+#Кэш (опционально)
+redis>=5.0
+
+#Утилиты
+psutil>=5.9

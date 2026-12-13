@@ -12,7 +12,7 @@ Item {
         id: audioPicker
         title: "Выберите аудиофайл"
         nameFilters: ["Аудио WAV/MP3 (*.wav *.mp3)"]
-        onAccepted: screen.controller.transcribeFile(selectedFile.toLocalFile())
+        onAccepted: if (screen.controller) screen.controller.transcribeFile(selectedFile.toLocalFile())
     }
 
     RowLayout {
@@ -25,7 +25,6 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumWidth: 440
             radius: 16
             color: Theme.bgPanel
             border.color: Theme.border
@@ -66,15 +65,19 @@ Item {
                         }
                     }
                     Button {
-                        text: screen.controller.voiceEnabled ? "◖))" : "◖)"
+                        text: (screen.controller && screen.controller.voiceEnabled) ? "◖))" : "◖)"
                         checkable: true
-                        checked: screen.controller.voiceEnabled
-                        onClicked: screen.controller.setVoiceEnabled(checked)
+                        checked: screen.controller ? !!screen.controller.voiceEnabled : false
+                        enabled: screen.controller !== null
+                        implicitWidth: 40
+                        implicitHeight: 40
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        onClicked: if (screen.controller) screen.controller.setVoiceEnabled(checked)
                         ToolTip.visible: hovered
                         ToolTip.text: "Озвучивать ответы"
                         background: Rectangle {
-                            width: 40
-                            height: 40
+                            anchors.fill: parent
                             radius: 12
                             color: parent.checked ? Theme.bgPanel2 : "transparent"
                         }
@@ -96,7 +99,7 @@ Item {
                     interactive: true
                     boundsBehavior: Flickable.StopAtBounds
                     spacing: 12
-                    model: screen.controller.messages
+                    model: screen.controller ? (screen.controller.messages || []) : []
                     onCountChanged: Qt.callLater(function() { positionViewAtEnd() })
 
                     delegate: Item {
@@ -132,8 +135,9 @@ Item {
                                 lineHeight: 1.15
                             }
                         }
-                        CheckBox {
+                        Button {
                             id: toolToggle
+                            objectName: "toolToggle"
                             visible: messageDelegate.modelData.role === "assistant"
                             y: bubble.height + 2
                             anchors.right: messageDelegate.modelData.role === "user" ? parent.right : undefined
@@ -142,26 +146,32 @@ Item {
                             text: "Функции (" + ((messageDelegate.modelData.tool_outputs || []).length) + ")"
                             spacing: 5
                             padding: 2
-                            contentItem: Label {
-                                text: toolToggle.text
-                                color: Theme.textMuted
-                                font.pixelSize: 10
-                                verticalAlignment: Text.AlignVCenter
-                                leftPadding: toolToggle.indicator.width + toolToggle.spacing
-                            }
-                            indicator: Rectangle {
-                                implicitWidth: 13
-                                implicitHeight: 13
-                                radius: 3
-                                color: toolToggle.checked ? Theme.accent : Theme.bgDark
-                                border.color: toolToggle.checked ? Theme.accentHi : Theme.border
-                                Label {
-                                    anchors.centerIn: parent
-                                    visible: toolToggle.checked
-                                    text: "✓"
-                                    color: Theme.textMain
-                                    font.pixelSize: 10
+                            onClicked: toolToggle.checked = !toolToggle.checked
+                            contentItem: RowLayout {
+                                spacing: toolToggle.spacing
+                                Rectangle {
+                                    width: 13
+                                    height: 13
+                                    radius: 3
+                                    color: toolToggle.checked ? Theme.accent : Theme.bgDark
+                                    border.color: toolToggle.checked ? Theme.accentHi : Theme.border
+                                    Label {
+                                        anchors.centerIn: parent
+                                        visible: toolToggle.checked
+                                        text: "✓"
+                                        color: Theme.textMain
+                                        font.pixelSize: 10
+                                    }
                                 }
+                                Label {
+                                    text: toolToggle.text
+                                    color: Theme.textMuted
+                                    font.pixelSize: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                            background: Rectangle {
+                                color: "transparent"
                             }
                         }
                         Column {
@@ -249,8 +259,9 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumHeight: 48
                         Layout.maximumHeight: 120
-                        placeholderText: screen.controller.busy ? "Подождите…" : "Напишите Flugel…"
-                        enabled: !screen.controller.busy
+                        placeholderText: (screen.controller && screen.controller.busy)
+                                         ? "Подождите…" : "Напишите Flugel…"
+                        enabled: screen.controller !== null && !(screen.controller && screen.controller.busy)
                         color: Theme.textMain
                         placeholderTextColor: Theme.textMuted
                         wrapMode: TextEdit.Wrap
@@ -262,7 +273,7 @@ Item {
                         }
                         Keys.onReturnPressed: function(event) {
                             if (!(event.modifiers & Qt.ShiftModifier)) {
-                                screen.controller.sendMessage(text, false)
+                                if (screen.controller) screen.controller.sendMessage(text, false)
                                 text = ""
                                 event.accepted = true
                             }
@@ -270,13 +281,16 @@ Item {
                     }
                     Button {
                         text: "＋"
-                        enabled: !screen.controller.busy
+                        enabled: screen.controller !== null && !(screen.controller && screen.controller.busy)
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        Layout.preferredWidth: 42
+                        Layout.preferredHeight: 42
                         onClicked: audioPicker.open()
                         ToolTip.visible: hovered
                         ToolTip.text: "Распознать WAV/MP3"
                         background: Rectangle {
-                            width: 42
-                            height: 42
+                            anchors.fill: parent
                             radius: 12
                             color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
                         }
@@ -289,20 +303,32 @@ Item {
                         }
                     }
                     Button {
-                        text: screen.controller.recording ? "…" : "♩"
-                        enabled: !screen.controller.busy && !screen.controller.recording
-                        onClicked: screen.controller.startRecording()
+                        readonly property bool recording: screen.controller ? !!screen.controller.recording : false
+                        text: recording ? "■" : "♩"
+                        enabled: screen.controller !== null
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        Layout.preferredWidth: 42
+                        Layout.preferredHeight: 42
+                        onClicked: {
+                            if (!screen.controller) return
+                            if (recording)
+                                screen.controller.stopRecording()
+                            else
+                                screen.controller.startRecording()
+                        }
                         ToolTip.visible: hovered
-                        ToolTip.text: "Записать голосовую команду"
+                        ToolTip.text: recording
+                                      ? "Остановить непрерывную запись"
+                                      : "Начать непрерывную запись"
                         background: Rectangle {
-                            width: 42
-                            height: 42
+                            anchors.fill: parent
                             radius: 12
-                            color: screen.controller.recording ? Theme.accent : Theme.bgDark
+                            color: parent.parent.recording ? Theme.accent : Theme.bgDark
                         }
                         contentItem: Label {
                             text: parent.text
-                            color: screen.controller.recording ? "white" : Theme.textMuted
+                            color: parent.parent.recording ? "white" : Theme.textMuted
                             font.pixelSize: 18
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
@@ -310,14 +336,20 @@ Item {
                     }
                     Button {
                         text: "↑"
-                        enabled: !screen.controller.busy && messageInput.text.trim().length > 0
+                        enabled: screen.controller !== null
+                                 && !(screen.controller && screen.controller.busy)
+                                 && messageInput.text.trim().length > 0
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        Layout.preferredWidth: 42
+                        Layout.preferredHeight: 42
                         onClicked: {
+                            if (!screen.controller) return
                             screen.controller.sendMessage(messageInput.text, false)
                             messageInput.text = ""
                         }
                         background: Rectangle {
-                            width: 42
-                            height: 42
+                            anchors.fill: parent
                             radius: 12
                             color: parent.enabled ? Theme.accent : Theme.bgDark
                         }
@@ -335,13 +367,16 @@ Item {
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
-                        text: screen.controller.status
+                        text: screen.controller ? (screen.controller.status || "") : "Ожидание…"
                         color: Theme.textMuted
                         font.pixelSize: 10
                         elide: Text.ElideRight
                     }
                     BusyIndicator {
-                        running: screen.controller.busy || screen.controller.recording
+                        readonly property bool active: screen.controller
+                            ? (!!screen.controller.busy || !!screen.controller.recording)
+                            : false
+                        running: active
                         visible: running
                         implicitWidth: 18
                         implicitHeight: 18
@@ -349,11 +384,11 @@ Item {
                 }
             }
         }
-
     }
 
     Connections {
         target: screen.controller
+        ignoreUnknownSignals: true
         function onTranscriptionReady(text) {
             messageInput.text = messageInput.text
                     ? messageInput.text + " " + text

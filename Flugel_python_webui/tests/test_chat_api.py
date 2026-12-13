@@ -92,6 +92,27 @@ def test_log_endpoint_returns_only_requested_tail(monkeypatch, tmp_path):
     }
 
 
+def test_startup_logs_include_each_service(monkeypatch, tmp_path):
+    (tmp_path / "executor.log").write_text("executor started\n", encoding="utf-8")
+    monkeypatch.setattr(service, "SERVICE_LOG_DIR", tmp_path)
+
+    result = service.read_startup_logs()
+
+    assert [item["key"] for item in result["services"]] == [
+        "llm",
+        "logs_cache",
+        "executor",
+        "files_internet",
+        "router",
+        "desktop_api",
+        "stt",
+        "tts",
+    ]
+    executor = next(item for item in result["services"] if item["key"] == "executor")
+    assert executor["available"] is True
+    assert executor["lines"] == ["executor started"]
+
+
 def test_model_settings_are_forwarded_to_speech_services(monkeypatch):
     client = FakeHttpClient([
         FakeResponse(200, {}),

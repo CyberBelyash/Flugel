@@ -5,16 +5,63 @@ import "."
 
 Item {
     id: screen
+    objectName: "documentsScreen"
     property var controller
     property var selectedPoint: null
     property var selectedFile: null
+    property var expandedPaths: ({})
+    property var visibleFiles: []
+
+    // Безопасный доступ: controller может быть undefined на этапе создания.
+    readonly property var filesModel: screen.controller
+        ? (screen.controller.workspaceFiles || [])
+        : []
+    readonly property var docsModel: screen.controller
+        ? (screen.controller.documents || [])
+        : []
+
+    function rebuildTree() {
+        var entries = (screen.filesModel || []).slice()
+        entries.sort(function(left, right) {
+            return (left.relative_path || "").localeCompare(
+                right.relative_path || "",
+                undefined,
+                { sensitivity: "base" }
+            )
+        })
+        var result = []
+        for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i]
+            var parts = (entry.relative_path || "").split("/")
+            var parentParts = parts.slice(0, -1)
+            var visible = true
+            for (var depth = 1; depth <= parentParts.length; depth++) {
+                var ancestor = parentParts.slice(0, depth).join("/")
+                if (!screen.expandedPaths[ancestor]) {
+                    visible = false
+                    break
+                }
+            }
+            if (visible) result.push(entry)
+        }
+        screen.visibleFiles = result
+    }
+
+    function toggleDirectory(file) {
+        var updated = {}
+        for (var path in screen.expandedPaths) updated[path] = screen.expandedPaths[path]
+        updated[file.relative_path] = !screen.expandedPaths[file.relative_path]
+        screen.expandedPaths = updated
+        rebuildTree()
+    }
 
     function selectFile(file) {
         selectedFile = file
         selectedPoint = null
         if (!file || file.is_directory) return
-        for (var i = 0; i < screen.controller.documents.length; i++) {
-            var point = screen.controller.documents[i]
+        var docs = screen.docsModel
+        for (var i = 0; i < docs.length; i++) {
+            var point = docs[i]
             var path = point.metadata.relative_path || ""
             if (path === file.relative_path) {
                 selectedPoint = point
@@ -24,14 +71,15 @@ Item {
     }
 
     function selectNearest(x, y) {
-        if (!screen.controller.documents.length) return
+        var docs = screen.docsModel
+        if (!docs.length) return
         var inset = 24
         var plotWidth = Math.max(documentCanvas.width - inset * 2, 1)
         var plotHeight = Math.max(documentCanvas.height - inset * 2, 1)
         var nearest = null
         var nearestDistance = 18 * 18
-        for (var i = 0; i < screen.controller.documents.length; i++) {
-            var point = screen.controller.documents[i]
+        for (var i = 0; i < docs.length; i++) {
+            var point = docs[i]
             var px = inset + Number(point.x || 0) * plotWidth
             var py = inset + (1 - Number(point.y || 0)) * plotHeight
             var distance = (px - x) * (px - x) + (py - y) * (py - y)
@@ -40,18 +88,35 @@ Item {
                 nearestDistance = distance
             }
         }
+
         if (nearest) {
             selectedPoint = nearest
             selectedFile = null
             var pointPath = nearest.metadata.relative_path || ""
-            for (var j = 0; j < screen.controller.workspaceFiles.length; j++) {
-                var file = screen.controller.workspaceFiles[j]
+            var files = screen.filesModel
+            for (var j = 0; j < files.length; j++) {
+                var file = files[j]
                 if (file.relative_path === pointPath) {
                     selectedFile = file
                     break
                 }
             }
         }
+    }
+
+    // Пересобираем дерево только когда controller появился.
+    onControllerChanged: {
+        rebuildTree()
+        documentCanvas.requestPaint()
+    }
+
+    Component.onCompleted: if (screen.controller) rebuildTree()
+
+    Connections {
+        target: screen.controller
+        ignoreUnknownSignals: true
+        function onWorkspaceFilesChanged() { rebuildTree() }
+        function onDocumentsChanged() { documentCanvas.requestPaint() }
     }
 
     RowLayout {
@@ -84,7 +149,7 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: screen.controller.workspaceFiles.length + " элементов"
+                    text: screen.filesModel.length + " элементов"
                     color: Theme.textMuted
                     font.pixelSize: 10
                 }
@@ -94,12 +159,12 @@ Item {
                     Layout.fillHeight: true
                     clip: true
                     spacing: 2
-                    model: screen.controller.workspaceFiles
+                    model: screen.visibleFiles
                     ScrollBar.vertical: ScrollBar {}
 
                     delegate: Rectangle {
                         required property var modelData
-                        width: workspaceFileList.width
+                        width: parent ? parent.width : screen.width
                         height: 27
                         radius: 5
                         property color rowColor: Theme.actionColor(modelData.action || "nothing")
@@ -116,7 +181,9 @@ Item {
                             anchors.rightMargin: 5
                             spacing: 4
                             Label {
-                                text: modelData.is_directory ? "▸" : "·"
+                                text: modelData.is_directory
+                                      ? (screen.expandedPaths[modelData.relative_path] ? "▾" : "▸")
+                                      : "·"
                                 color: rowColor
                                 font.pixelSize: 13
                             }
@@ -130,7 +197,10 @@ Item {
                         }
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: screen.selectFile(modelData)
+                            onClicked: {
+                                screen.selectFile(modelData)
+                                if (modelData.is_directory) screen.toggleDirectory(modelData)
+                            }
                         }
                         ToolTip.visible: hovered.hovered
                         ToolTip.text: modelData.relative_path
@@ -138,7 +208,7 @@ Item {
                     }
                     Label {
                         anchors.centerIn: parent
-                        visible: screen.controller.workspaceFiles.length === 0
+                        visible: screen.visibleFiles.length === 0
                         text: "Файлов нет"
                         color: Theme.textMuted
                         font.pixelSize: 11
@@ -162,13 +232,14 @@ Item {
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
-                        text: screen.controller.documents.length + " точек в индексе"
+                        text: screen.docsModel.length + " точек в индексе"
                         color: Theme.textMuted
                         font.pixelSize: 11
                     }
                     Button {
                         text: "↻"
-                        onClicked: screen.controller.loadDocuments()
+                        enabled: screen.controller !== null
+                        onClicked: if (screen.controller) screen.controller.loadDocuments()
                         background: Rectangle {
                             radius: 8
                             color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
@@ -192,8 +263,9 @@ Item {
                         var inset = 24
                         var plotWidth = Math.max(width - inset * 2, 1)
                         var plotHeight = Math.max(height - inset * 2, 1)
-                        for (var i = 0; i < screen.controller.documents.length; i++) {
-                            var point = screen.controller.documents[i]
+                        var docs = screen.docsModel
+                        for (var i = 0; i < docs.length; i++) {
+                            var point = docs[i]
                             var x = inset + Number(point.x || 0) * plotWidth
                             var y = inset + (1 - Number(point.y || 0)) * plotHeight
                             context.beginPath()
@@ -211,7 +283,7 @@ Item {
                     }
                     Label {
                         anchors.centerIn: parent
-                        visible: screen.controller.documents.length === 0
+                        visible: screen.docsModel.length === 0
                         text: "В индексе пока нет файлов"
                         color: Theme.textMuted
                         font.pixelSize: 13
@@ -336,10 +408,5 @@ Item {
                 }
             }
         }
-    }
-
-    Connections {
-        target: screen.controller
-        function onDocumentsChanged() { documentCanvas.requestPaint() }
     }
 }

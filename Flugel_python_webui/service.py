@@ -16,6 +16,17 @@ from pydantic import AnyHttpUrl, BaseModel, Field
 AUDIO_DIR = Path(__file__).resolve().parent / "data" / "voice_responses"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LOG_FILE = PROJECT_ROOT / "Flugel_logs_cache" / "logs" / "jarvis.log"
+SERVICE_LOG_DIR = PROJECT_ROOT / "Flugel_logs_cache" / "logs"
+SERVICE_LOGS = (
+    ("llm", "Flugel LLM"),
+    ("logs_cache", "Flugel LLM Cache"),
+    ("executor", "Flugel Executor"),
+    ("files_internet", "Flugel Files Internet"),
+    ("router", "Flugel Router"),
+    ("desktop_api", "Flugel Desktop API"),
+    ("stt", "Flugel STT"),
+    ("tts", "Flugel TTS"),
+)
 ROUTER_URL = os.getenv("FLUGEL_ROUTER_URL", "http://127.0.0.1:8004").rstrip("/")
 EXECUTOR_URL = os.getenv("FLUGEL_EXECUTOR_URL", "http://127.0.0.1:8005").rstrip("/")
 LOGS_CACHE_URL = os.getenv("FLUGEL_LOGS_CACHE_URL", "http://127.0.0.1:8002").rstrip("/")
@@ -174,6 +185,34 @@ def read_logs(limit: int = Query(default=500, ge=1, le=1000)) -> dict[str, Any]:
         "lines": content.splitlines()[-limit:],
         "message": "",
     }
+
+
+@app.get("/api/startup/logs")
+def read_startup_logs() -> dict[str, Any]:
+    services = []
+    for key, label in SERVICE_LOGS:
+        path = SERVICE_LOG_DIR / f"{key}.log"
+        lines: list[str] = []
+        available = path.is_file()
+        if available:
+            try:
+                with path.open("rb") as log_file:
+                    log_file.seek(0, os.SEEK_END)
+                    end = log_file.tell()
+                    log_file.seek(max(0, end - 256 * 1024))
+                    content = log_file.read().decode("utf-8", errors="replace")
+                lines = content.splitlines()[-120:]
+            except OSError as exc:
+                logger.exception("Could not read startup log for %s", label)
+                available = False
+                lines = [f"Не удалось прочитать журнал: {type(exc).__name__}"]
+        services.append({
+            "key": key,
+            "name": label,
+            "available": available,
+            "lines": lines,
+        })
+    return {"services": services}
 
 
 @app.post("/api/settings/models")

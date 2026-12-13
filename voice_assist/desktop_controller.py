@@ -64,6 +64,8 @@ class DesktopController(QObject):
     modelSettingsStatusChanged = Signal()
     settingsBusyChanged = Signal()
     logsChanged = Signal()
+    startupCompleteChanged = Signal()
+    startupLinesChanged = Signal()
     audioReady = Signal(str)
     transcriptionReady = Signal(str)
     errorRaised = Signal(str)
@@ -94,6 +96,9 @@ class DesktopController(QObject):
         self._logs = ""
         self._logs_message = "Загрузка журнала…"
         self._logs_available = False
+        self._startup_complete = False
+        self._startup_lines: list[str] = []
+        self._startup_logs_loaded = False
         self._messages: list[dict[str, Any]] = []
         self._apps: list[dict[str, Any]] = []
         self._services: dict[str, bool] = {}
@@ -102,16 +107,20 @@ class DesktopController(QObject):
         self._session_id = str(uuid.uuid4())
         self._conversation_title = "Новый чат"
         self._record_thread: _RecordThread | None = None
+        self._transcribing = False
+        self._voice_queue: list[str] = []
         self._load_conversation()
 
         self._health_timer = QTimer(self)
         self._health_timer.setInterval(15000)
         self._health_timer.timeout.connect(self.refreshHealth)
         self._health_timer.start()
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setInterval(1000)
+        self._startup_timer.timeout.connect(self._check_startup)
+        self._startup_timer.start()
         QTimer.singleShot(0, self.refreshHealth)
-        QTimer.singleShot(0, self.loadApps)
-        if self._settings.contains("sttModelUrl") or self._settings.contains("ttsModelUrl"):
-            QTimer.singleShot(500, self._apply_saved_speech_models)
+        QTimer.singleShot(0, self._check_startup)
 
     @Property(str, notify=statusChanged)
     def status(self) -> str:
@@ -169,6 +178,14 @@ class DesktopController(QObject):
     def logsAvailable(self) -> bool:
         return self._logs_available
 
+    @Property(bool, notify=startupCompleteChanged)
+    def startupComplete(self) -> bool:
+        return self._startup_complete
+
+    @Property("QVariantList", notify=startupLinesChanged)
+    def startupLines(self) -> list[str]:
+        return self._startup_lines
+
     @Property("QVariantList", notify=messagesChanged)
     def messages(self) -> list[dict[str, Any]]:
         return self._messages
@@ -208,6 +225,30 @@ class DesktopController(QObject):
     def _set_model_settings_status(self, message: str) -> None:
         self._model_settings_status = message
         self.modelSettingsStatusChanged.emit()
+
+    def _consider_startup_complete(self) -> None:
+        required = {
+            "router",
+            "executor",
+            "llm",
+            "logs_cache",
+            "files_internet",
+            "stt",
+            "tts",
+        }
+        if (
+            self._startup_complete
+            or not self._startup_logs_loaded
+            or not required
+            or not all(self._services.get(name) is True for name in required)
+        ):
+            return
+        self._startup_complete = True
+        self._startup_timer.stop()
+        self.startupCompleteChanged.emit()
+        QTimer.singleShot(0, self.loadApps)
+        if self._settings.contains("sttModelUrl") or self._settings.contains("ttsModelUrl"):
+            QTimer.singleShot(500, self._apply_saved_speech_models)
 
     def _request(
         self,
@@ -302,8 +343,40 @@ class DesktopController(QObject):
                     else f"{online_count} из {len(self._services)} сервисов доступны"
                 )
             self.servicesChanged.emit()
+            self._consider_startup_complete()
 
         self._request("/api/health", callback=completed)
+
+    @Slot()
+    def _check_startup(self) -> None:
+        if self._startup_complete:
+            self._startup_timer.stop()
+            return
+        self.loadStartupLogs()
+        self.refreshHealth()
+
+    @Slot()
+    def loadStartupLogs(self) -> None:
+        def completed(data: dict[str, Any] | None, error: str | None) -> None:
+            if error or data is None:
+                return
+            services = data.get("services", [])
+            startup_lines: list[str] = []
+            for item in services:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name")
+                lines = item.get("lines", [])
+                startup_lines.append(f"[{name}]")
+                startup_lines.extend(
+                    line for line in lines if isinstance(line, str)
+                )
+            self._startup_lines = startup_lines
+            self._startup_logs_loaded = True
+            self.startupLinesChanged.emit()
+            self._consider_startup_complete()
+
+        self._request("/api/startup/logs", callback=completed)
 
     @Slot()
     def loadLogs(self) -> None:
@@ -400,6 +473,7 @@ class DesktopController(QObject):
                 self.messagesChanged.emit()
                 self._save_conversation()
             self._set_busy(False)
+            self._flush_voice_queue()
 
         self._request(
             "/api/chat",
@@ -575,20 +649,37 @@ class DesktopController(QObject):
 
     @Slot()
     def startRecording(self) -> None:
-        if self._busy or self._recording:
+        if self._recording:
+            self.stopRecording()
             return
         self._recording = True
         self.recordingChanged.emit()
-        self._set_status("Записываю 5 секунд…")
+        self._set_status("Непрерывная запись…")
+        self._start_record_chunk()
+
+    @Slot()
+    def stopRecording(self) -> None:
+        if not self._recording:
+            return
+        self._recording = False
+        self.recordingChanged.emit()
+        self._set_status("Запись остановлена")
+
+    def _start_record_chunk(self) -> None:
+        if (
+            not self._recording
+            or self._transcribing
+            or (self._record_thread and self._record_thread.isRunning())
+        ):
+            return
         self._record_thread = _RecordThread(self)
         self._record_thread.recorded.connect(self._on_recorded)
         self._record_thread.failed.connect(self._on_record_failed)
         self._record_thread.start()
 
     def _on_recorded(self, path: str) -> None:
-        self._recording = False
-        self.recordingChanged.emit()
-        self._transcribe_file(path, auto_send=False)
+        self._record_thread = None
+        self._transcribe_file(path, auto_send=True)
 
     def _on_record_failed(self, error: str) -> None:
         self._recording = False
@@ -601,7 +692,7 @@ class DesktopController(QObject):
         self._transcribe_file(path, auto_send=True)
 
     def _transcribe_file(self, path: str, *, auto_send: bool) -> None:
-        if self._busy or self._recording:
+        if self._transcribing:
             return
         audio_path = Path(QUrl(path).toLocalFile() if path.startswith("file:") else path)
         if not audio_path.is_file():
@@ -618,25 +709,27 @@ class DesktopController(QObject):
         if not content or len(content) > 15 * 1024 * 1024:
             self.errorRaised.emit("Аудиофайл пуст или превышает 15 МБ")
             return
-        self._set_busy(True)
+        self._transcribing = True
         self._set_status("Распознаю речь…")
 
         def completed(data: dict[str, Any] | None, error: str | None) -> None:
-            self._set_busy(False)
+            self._transcribing = False
             if error or data is None:
                 self._set_status(error or "Не удалось распознать речь")
                 self.errorRaised.emit(error or "Не удалось распознать речь")
-                return
-            text = data.get("text")
-            if not isinstance(text, str) or not text.strip():
-                self._set_status("В аудио не распознана речь")
-                self.errorRaised.emit("В аудио не распознана речь")
-                return
-            self._set_status("Речь распознана")
-            if auto_send:
-                self.sendMessage(text, True)
             else:
-                self.transcriptionReady.emit(text.strip())
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    self._set_status("В аудио не распознана речь")
+                    self.errorRaised.emit("В аудио не распознана речь")
+                elif auto_send:
+                    self._set_status("Речь распознана")
+                    self._send_voice_message(text.strip())
+                else:
+                    self._set_status("Речь распознана")
+                    self.transcriptionReady.emit(text.strip())
+            if self._recording and auto_send:
+                QTimer.singleShot(0, self._start_record_chunk)
 
         self._request(
             "/api/transcribe",
@@ -644,6 +737,19 @@ class DesktopController(QObject):
             upload=(audio_path.name, content),
             callback=completed,
         )
+
+    def _send_voice_message(self, text: str) -> None:
+        if self._busy:
+            self._voice_queue.append(text)
+            self._set_status("Речь распознана; ответ ожидается")
+            return
+        self.sendMessage(text, True)
+
+    def _flush_voice_queue(self) -> None:
+        if self._busy or not self._voice_queue:
+            return
+        text = self._voice_queue.pop(0)
+        self.sendMessage(text, True)
 
     def _load_conversation(self) -> None:
         raw = self._settings.value("conversation", "")

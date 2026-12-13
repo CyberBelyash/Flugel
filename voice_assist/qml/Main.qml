@@ -15,6 +15,39 @@ ApplicationWindow {
     title: "Flugel"
     color: Theme.bgDark
 
+    // controller может прийти с задержкой — все обращения к нему защищены.
+    readonly property bool controllerReady: root.controller !== null
+                                             && root.controller !== undefined
+    readonly property bool startupComplete: root.controllerReady
+                                            ? !!root.controller.startupComplete
+                                            : false
+
+    Rectangle {
+        anchors.fill: parent
+        visible: !root.startupComplete
+        z: 100
+        color: Theme.startupLogBackground
+
+        ListView {
+            anchors.fill: parent
+            anchors.margins: 18
+            clip: true
+            spacing: 2
+            verticalLayoutDirection: ListView.BottomToTop
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.controllerReady ? (root.controller.startupLines || []) : []
+            delegate: Text {
+                required property string modelData
+                width: ListView.view.width
+                text: modelData
+                color: Theme.startupLogText
+                font.family: "Consolas"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
     property int activePage: 0
     readonly property var pageTitles: [
         "Диалог", "Приложения", "База документов", "Логи", "Настройки"
@@ -23,6 +56,7 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent
         spacing: 0
+        visible: root.startupComplete
 
         Rectangle {
             Layout.preferredWidth: Math.max(216, Math.min(256, root.width * 0.19))
@@ -83,6 +117,7 @@ ApplicationWindow {
                         highlighted: root.activePage === index
                         onClicked: {
                             root.activePage = index
+                            if (!root.controllerReady) return
                             if (index === 2) root.controller.loadDocuments()
                             if (index === 1) root.controller.loadApps()
                             if (index === 3) root.controller.loadLogs()
@@ -120,6 +155,12 @@ ApplicationWindow {
                     Layout.preferredHeight: 74
                     radius: 12
                     color: Theme.bgDark
+
+                    // Безопасный статус: controller может быть ещё null.
+                    readonly property bool anyServiceUp: root.controllerReady
+                        ? Object.values(root.controller.services || {}).some(function(s) { return s })
+                        : false
+
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 12
@@ -128,8 +169,7 @@ ApplicationWindow {
                             width: 9
                             height: 9
                             radius: 5
-                            color: Object.values(root.controller.services).some(function(s) { return s })
-                                   ? Theme.success : Theme.error
+                            color: parent.parent.anyServiceUp ? Theme.success : Theme.error
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -141,7 +181,7 @@ ApplicationWindow {
                                 font.bold: true
                             }
                             Label {
-                                text: root.controller.status
+                                text: root.controllerReady ? (root.controller.status || "") : "Ожидание…"
                                 color: Theme.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
@@ -176,7 +216,8 @@ ApplicationWindow {
                     Button {
                         visible: root.activePage === 0
                         text: "＋  Новый чат"
-                        onClicked: root.controller.newChat()
+                        enabled: root.controllerReady
+                        onClicked: if (root.controllerReady) root.controller.newChat()
                         background: Rectangle {
                             radius: 9
                             color: parent.hovered ? Theme.bgPanel2 : Theme.bgPanel
@@ -195,6 +236,9 @@ ApplicationWindow {
                         Layout.preferredHeight: 38
                         radius: 19
                         color: Theme.bgPanel
+                        readonly property bool anyServiceUp: root.controllerReady
+                            ? Object.values(root.controller.services || {}).some(function(s) { return s })
+                            : false
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 12
@@ -203,12 +247,11 @@ ApplicationWindow {
                                 width: 8
                                 height: 8
                                 radius: 4
-                                color: Object.values(root.controller.services).some(function(s) { return s })
-                                       ? Theme.success : Theme.error
+                                color: parent.parent.anyServiceUp ? Theme.success : Theme.error
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: root.controller.status
+                                text: root.controllerReady ? (root.controller.status || "") : "Ожидание…"
                                 color: Theme.textMuted
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
@@ -217,7 +260,8 @@ ApplicationWindow {
                     }
                     Button {
                         text: "↻"
-                        onClicked: root.controller.refreshHealth()
+                        enabled: root.controllerReady
+                        onClicked: if (root.controllerReady) root.controller.refreshHealth()
                         background: Rectangle {
                             radius: 9
                             color: parent.hovered ? Theme.bgPanel2 : "transparent"
@@ -233,15 +277,35 @@ ApplicationWindow {
                 }
             }
 
-            StackLayout {
+            // Loader создаёт страницу только когда controller готов,
+            // и присваивает ему controller в onLoaded.
+            // Это полностью убирает TypeError "Cannot read property ... of null"
+            // в SettingsScreen и других экранах.
+            Loader {
+                id: pageLoader
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.activePage
-                MainScreen { controller: root.controller }
-                ApplicationsScreen { controller: root.controller }
-                DocumentsScreen { controller: root.controller }
-                LogsScreen { controller: root.controller }
-                SettingsScreen { controller: root.controller }
+                active: root.controllerReady
+                source: {
+                    if (!root.controllerReady) return ""
+                    switch (root.activePage) {
+                    case 0: return "MainScreen.qml"
+                    case 1: return "ApplicationsScreen.qml"
+                    case 2: return "DocumentsScreen.qml"
+                    case 3: return "LogsScreen.qml"
+                    case 4: return "SettingsScreen.qml"
+                    default: return ""
+                    }
+                }
+                onLoaded: {
+                    if (item) item.controller = root.controller
+                }
+                Connections {
+                    target: root
+                    function onControllerChanged() {
+                        if (pageLoader.item) pageLoader.item.controller = root.controller
+                    }
+                }
             }
         }
     }
@@ -250,7 +314,7 @@ ApplicationWindow {
         id: ttsPlayer
         audioOutput: AudioOutput { volume: 1.0 }
         onErrorOccurred: function(error, errorString) {
-            root.controller.errorRaised("Не удалось воспроизвести ответ: " + errorString)
+            if (root.controllerReady) root.controller.errorRaised("Не удалось воспроизвести ответ: " + errorString)
         }
     }
 

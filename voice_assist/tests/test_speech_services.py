@@ -11,7 +11,7 @@ from starlette.datastructures import UploadFile
 VOICE_ASSIST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(VOICE_ASSIST_DIR))
 
-from api import stt_service, tts_service
+from api import stt, stt_service, tts_service
 from api.stt import STTResponse
 from api.tts import TTSResponse
 
@@ -60,6 +60,19 @@ def test_stt_service_uses_voice_assist_vosk(monkeypatch, tmp_path):
     assert result["text"] == "Распознанная фраза"
     assert result["language"] == "ru"
     assert manager.forgotten == ["task-id"]
+
+
+def test_vosk_short_path_keeps_windows_model_usable(monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows short paths are required")
+
+    short_path = stt._windows_short_path(
+        str(Path(stt.__file__).resolve().parent.parent / "models"
+            / "vosk-model-small-ru-0.22")
+    )
+
+    assert short_path
+    assert "Документы" not in short_path
 
 
 def test_tts_service_uses_voice_assist_silero(monkeypatch, tmp_path):

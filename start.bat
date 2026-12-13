@@ -2,6 +2,9 @@
 setlocal
 set "FLUGEL_WORKSPACE_ROOT=%CD%"
 cd /d "%~dp0"
+set "FLUGEL_LOG_DIR=%~dp0Flugel_logs_cache\logs"
+if not exist "%FLUGEL_LOG_DIR%" mkdir "%FLUGEL_LOG_DIR%"
+if not defined FLUGEL_CONDA_ENV set "FLUGEL_CONDA_ENV=flugel"
 if defined PYTHONPATH (
     set "PYTHONPATH=%~dp0;%PYTHONPATH%"
 ) else (
@@ -20,7 +23,7 @@ if not defined FLUGEL_CONDA (
     exit /b 1
 )
 
-"%FLUGEL_CONDA%" run --no-capture-output -n flugel python -c "import fastapi, uvicorn, multipart, httpx, PySide6, sounddevice, vosk, torch, soundfile, ollama, langchain_core" >nul 2>nul
+"%FLUGEL_CONDA%" run --no-capture-output -n "%FLUGEL_CONDA_ENV%" python -c "import fastapi, uvicorn, multipart, httpx, PySide6, sounddevice, vosk, torch, soundfile, ollama, langchain_core" >nul 2>nul
 if errorlevel 1 (
     echo The flugel conda environment is missing a required Qt, API, speech, or local LLM package.
     echo Install dependencies with:
@@ -29,15 +32,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
-call :start_service "Flugel LLM" "%~dp0Flugel_llm" 8006 service:app
-call :start_service "Flugel LLM Cache" "%~dp0Flugel_logs_cache" 8002 service:app
-call :start_service "Flugel Executor" "%~dp0Flugel_executor" 8005 service:app
-call :start_service "Flugel Files Internet" "%~dp0Flugel_files_internet" 8003 service:app
-call :start_service "Flugel Router" "%~dp0" 8004 Flugel_router.service:app
-call :start_service "Flugel Desktop API" "%~dp0Flugel_python_webui" 8100 service:app
-call :start_service "Flugel STT" "%~dp0voice_assist" 8101 api.stt_service:app
-call :start_service "Flugel TTS" "%~dp0voice_assist" 8102 api.tts_service:app
-start "Flugel Desktop" /D "%~dp0voice_assist" cmd /k ""%FLUGEL_CONDA%" run --no-capture-output -n flugel python main.py"
+call :start_service "Flugel LLM" "%~dp0Flugel_llm" 8006 service:app llm
+call :start_service "Flugel LLM Cache" "%~dp0Flugel_logs_cache" 8002 service:app logs_cache
+call :start_service "Flugel Executor" "%~dp0Flugel_executor" 8005 service:app executor
+call :start_service "Flugel Files Internet" "%~dp0Flugel_files_internet" 8003 service:app files_internet
+call :start_service "Flugel Router" "%~dp0" 8004 Flugel_router.service:app router
+call :start_service "Flugel Desktop API" "%~dp0Flugel_python_webui" 8100 service:app desktop_api
+call :start_service "Flugel STT" "%~dp0voice_assist" 8101 api.stt_service:app stt
+call :start_service "Flugel TTS" "%~dp0voice_assist" 8102 api.tts_service:app tts
+start "Flugel Desktop" /D "%~dp0voice_assist" cmd /d /k ""%FLUGEL_CONDA%" run --no-capture-output -n "%FLUGEL_CONDA_ENV%" python main.py"
 
 echo Started Flugel services:
 echo   Workspace:      %FLUGEL_WORKSPACE_ROOT%
@@ -53,11 +56,13 @@ echo   Desktop:        Qt application
 exit /b 0
 
 :start_service
+set "FLUGEL_SERVICE_LOG=%FLUGEL_LOG_DIR%\%~5.log"
 netstat -ano -p tcp | findstr /R /C:":%~3 .*LISTENING" >nul
 if not errorlevel 1 (
-    echo Skipping %~1: port %~3 is already in use.
+    echo [%DATE% %TIME%] Skipping %~1: port %~3 is already in use. 1>> "%FLUGEL_SERVICE_LOG%" 2>&1
     exit /b 0
 )
-start "%~1" /D "%~2" cmd /k ""%FLUGEL_CONDA%" run --no-capture-output -n flugel python -m uvicorn %~4 --host 127.0.0.1 --port %~3"
+echo [%DATE% %TIME%] Starting %~1 on port %~3. 1>> "%FLUGEL_SERVICE_LOG%" 2>&1
+start "%~1" /D "%~2" cmd /d /k ""%FLUGEL_CONDA%" run --no-capture-output -n "%FLUGEL_CONDA_ENV%" python -m uvicorn %~4 --host 127.0.0.1 --port %~3 1>> "%FLUGEL_SERVICE_LOG%" 2>&1"
 exit /b 0
 endlocal

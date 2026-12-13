@@ -1,5 +1,6 @@
 import ctypes
 import json
+import logging
 import os
 import subprocess
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APPS_FILE = PROJECT_ROOT / "apps.json"
+logger = logging.getLogger("flugel.executor")
 SHELL_EXECUTABLES = {
     "bash.exe",
     "cmd.exe",
@@ -471,21 +473,22 @@ async def execute(request: ExecuteRequest, http_request: Request) -> dict[str, A
                 "path": str(executable),
             },
         )
-    except httpx.TimeoutException as exc:
-        raise HTTPException(status_code=503, detail="Whitelist service timed out") from exc
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=503, detail="Whitelist service is unavailable") from exc
-
-    if authorization.status_code != 200:
-        raise HTTPException(status_code=503, detail="Whitelist service rejected the check")
-    try:
-        authorization_data = authorization.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail="Invalid whitelist response") from exc
-    if not isinstance(authorization_data, dict):
-        raise HTTPException(status_code=503, detail="Invalid whitelist response")
-    if not authorization_data.get("allowed"):
-        raise HTTPException(status_code=403, detail="Application is not allowlisted")
+        logger.warning(
+            "Whitelist service unavailable; using local apps.json allowlist",
+            exc_info=exc,
+        )
+    else:
+        if authorization.status_code != 200:
+            raise HTTPException(status_code=503, detail="Whitelist service rejected the check")
+        try:
+            authorization_data = authorization.json()
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail="Invalid whitelist response") from exc
+        if not isinstance(authorization_data, dict):
+            raise HTTPException(status_code=503, detail="Invalid whitelist response")
+        if not authorization_data.get("allowed"):
+            raise HTTPException(status_code=403, detail="Application is not allowlisted")
 
     try:
         process = subprocess.Popen(

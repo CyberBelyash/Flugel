@@ -1,8 +1,10 @@
 import json
+import asyncio
 from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
+import httpx
 from fastapi import HTTPException
 
 from Flugel_executor import service
@@ -91,6 +93,41 @@ def test_type_text_sends_unicode_only_to_active_allowed_window(monkeypatch, tmp_
     assert result["typed"] is True
     assert result["characters"] == len(text)
     assert user32.sent_input_count == expected_utf16_units * 2
+
+
+def test_execute_falls_back_to_local_allowlist(monkeypatch, tmp_path):
+    executable = tmp_path / "sample.exe"
+    executable.write_bytes(b"test")
+    apps_file = tmp_path / "apps.json"
+    apps_file.write_text(json.dumps({"applications": [{
+        "name": "sample",
+        "executables": ["sample.exe"],
+        "paths": [str(executable)],
+        "enabled": True,
+    }]}), encoding="utf-8")
+    monkeypatch.setattr(service, "APPS_FILE", apps_file)
+
+    class OfflineClient:
+        async def post(self, *args, **kwargs):
+            raise httpx.RequestError("offline")
+
+    class FakeProcess:
+        pid = 123
+
+    monkeypatch.setattr(service.subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(http_client=OfflineClient()),
+        )
+    )
+
+    result = asyncio.run(service.execute(
+        service.ExecuteRequest(app_name="sample"),
+        request,
+    ))
+
+    assert result["started"] is True
+    assert result["pid"] == 123
 
 
 def test_type_text_refuses_when_selected_window_is_not_foreground(monkeypatch, tmp_path):

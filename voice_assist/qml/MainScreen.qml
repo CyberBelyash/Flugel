@@ -38,8 +38,8 @@ Item {
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
-                        width: 38
-                        height: 38
+                        Layout.preferredWidth: 38
+                        Layout.preferredHeight: 38
                         radius: 13
                         color: Theme.bgPanel2
                         Label {
@@ -64,29 +64,17 @@ Item {
                             font.pixelSize: 11
                         }
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "voiceToggle"
                         text: (screen.controller && screen.controller.voiceEnabled) ? "◖))" : "◖)"
                         checkable: true
                         checked: screen.controller ? !!screen.controller.voiceEnabled : false
                         enabled: screen.controller !== null
-                        implicitWidth: 40
-                        implicitHeight: 40
                         Layout.preferredWidth: 40
                         Layout.preferredHeight: 40
                         onClicked: if (screen.controller) screen.controller.setVoiceEnabled(checked)
                         ToolTip.visible: hovered
                         ToolTip.text: "Озвучивать ответы"
-                        background: Rectangle {
-                            anchors.fill: parent
-                            radius: 12
-                            color: parent.checked ? Theme.bgPanel2 : "transparent"
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: parent.checked ? Theme.accentHi : Theme.textMuted
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
                 }
 
@@ -135,7 +123,7 @@ Item {
                                 lineHeight: 1.15
                             }
                         }
-                        Button {
+                        ActionButton {
                             id: toolToggle
                             objectName: "toolToggle"
                             visible: messageDelegate.modelData.role === "assistant"
@@ -147,11 +135,12 @@ Item {
                             spacing: 5
                             padding: 2
                             onClicked: toolToggle.checked = !toolToggle.checked
+                            Layout.preferredHeight: 26
                             contentItem: RowLayout {
                                 spacing: toolToggle.spacing
                                 Rectangle {
-                                    width: 13
-                                    height: 13
+                                    Layout.preferredWidth: 13
+                                    Layout.preferredHeight: 13
                                     radius: 3
                                     color: toolToggle.checked ? Theme.accent : Theme.bgDark
                                     border.color: toolToggle.checked ? Theme.accentHi : Theme.border
@@ -256,16 +245,26 @@ Item {
                     spacing: 8
                     TextArea {
                         id: messageInput
+                        objectName: "messageInput"
                         Layout.fillWidth: true
                         Layout.minimumHeight: 48
                         Layout.maximumHeight: 120
-                        placeholderText: (screen.controller && screen.controller.busy)
-                                         ? "Подождите…" : "Напишите Flugel…"
+                        placeholderText: ""
                         enabled: screen.controller !== null && !(screen.controller && screen.controller.busy)
                         color: Theme.textMain
                         placeholderTextColor: Theme.textMuted
                         wrapMode: TextEdit.Wrap
                         font.pixelSize: 13
+                        Label {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            visible: !messageInput.text && !messageInput.activeFocus
+                            text: (screen.controller && screen.controller.busy)
+                                  ? "Подождите…" : "Напишите Flugel…"
+                            color: Theme.textMuted
+                            verticalAlignment: Text.AlignVCenter
+                            font.pixelSize: 13
+                        }
                         background: Rectangle {
                             radius: 12
                             color: Theme.bgDark
@@ -279,35 +278,22 @@ Item {
                             }
                         }
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "attachAudio"
                         text: "＋"
                         enabled: screen.controller !== null && !(screen.controller && screen.controller.busy)
-                        implicitWidth: 42
-                        implicitHeight: 42
                         Layout.preferredWidth: 42
                         Layout.preferredHeight: 42
                         onClicked: audioPicker.open()
                         ToolTip.visible: hovered
                         ToolTip.text: "Распознать WAV/MP3"
-                        background: Rectangle {
-                            anchors.fill: parent
-                            radius: 12
-                            color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: Theme.textMuted
-                            font.pixelSize: 20
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "recordToggle"
                         readonly property bool recording: screen.controller ? !!screen.controller.recording : false
-                        text: recording ? "■" : "♩"
+                        text: recording ? "■" : "🎙"
+                        primary: recording
                         enabled: screen.controller !== null
-                        implicitWidth: 42
-                        implicitHeight: 42
                         Layout.preferredWidth: 42
                         Layout.preferredHeight: 42
                         onClicked: {
@@ -319,46 +305,22 @@ Item {
                         }
                         ToolTip.visible: hovered
                         ToolTip.text: recording
-                                      ? "Остановить непрерывную запись"
-                                      : "Начать непрерывную запись"
-                        background: Rectangle {
-                            anchors.fill: parent
-                            radius: 12
-                            color: parent.parent.recording ? Theme.accent : Theme.bgDark
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: parent.parent.recording ? "white" : Theme.textMuted
-                            font.pixelSize: 18
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
+                                      ? "Остановить прослушивание"
+                                      : "Включить ожидание «поехали»"
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "sendMessageButton"
                         text: "↑"
+                        primary: true
                         enabled: screen.controller !== null
                                  && !(screen.controller && screen.controller.busy)
                                  && messageInput.text.trim().length > 0
-                        implicitWidth: 42
-                        implicitHeight: 42
                         Layout.preferredWidth: 42
                         Layout.preferredHeight: 42
                         onClicked: {
                             if (!screen.controller) return
                             screen.controller.sendMessage(messageInput.text, false)
                             messageInput.text = ""
-                        }
-                        background: Rectangle {
-                            anchors.fill: parent
-                            radius: 12
-                            color: parent.enabled ? Theme.accent : Theme.bgDark
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: parent.enabled ? "white" : Theme.textMuted
-                            font.pixelSize: 20
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
                         }
                     }
                 }
@@ -367,7 +329,8 @@ Item {
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
-                        text: screen.controller ? (screen.controller.status || "") : "Ожидание…"
+                        text: screen.controller ? (screen.controller.recording
+                              ? screen.controller.voiceStatus : (screen.controller.status || "")) : "Ожидание…"
                         color: Theme.textMuted
                         font.pixelSize: 10
                         elide: Text.ElideRight

@@ -1,57 +1,56 @@
+# LLM
 
-```
-# LLM-сервис
-
-`Flugel_llm` — единственный модуль, который содержит логику обращения к OpenRouter. Он предоставляет HTTP API для обычного чата и OpenAI-совместимых tool calls, а тяжёлые запросы выполняет через `process_runner.py` в отдельных процессах.
-
-## Настройка
-
-Сервис ожидает `OPENROUTER_API_KEY`. Установите переменную в PowerShell до запуска `start.bat`:
-
-```powershell
-$env:OPENROUTER_API_KEY = "ваш-ключ"
-```
-
-Либо задайте её в локальном `.env`, не добавляя файл в Git. Зависимости устанавливаются из корня: `python -m pip install -r requirements.txt`.
+FastAPI-сервис на порту 8006 обращается к OpenRouter или Ollama. Он предоставляет обычный чат, ответы с вызовами инструментов и отдельный старый маршрут транскрибации через OpenRouter. Основной голосовой интерфейс использует локальный [STT](../voice_assist/README.md).
 
 ## Запуск
 
-Общий запуск: `start.bat`. Для самостоятельного запуска из этого каталога:
+Из корня проекта в окружении `flugel`
 
 ```powershell
+conda activate flugel
+$env:PYTHONPATH = (Resolve-Path .).Path
+Set-Location Flugel_llm
 python -m uvicorn service:app --host 127.0.0.1 --port 8006
 ```
 
-Используйте Anaconda-окружение `flugel`. Swagger UI доступен по `http://127.0.0.1:8006/docs`.
+Корень в `PYTHONPATH` нужен для импорта инструментов Router при работе с Ollama. При запуске через `start.bat` он добавляется автоматически. OpenAPI доступен на `http://127.0.0.1:8006/docs`.
+
+## Файлы
+
+| Файл | Назначение |
+| --- | --- |
+| `service.py` | Проверяет запросы, запускает задачи и преобразует ошибки и тайм-ауты в HTTP-ответы. |
+| `llm_functions.py` | Реализует вызовы OpenRouter и Ollama. Передаёт JSON-схемы инструментов и преобразует сообщения и tool calls в формат Ollama. |
+| `process_runner.py` | Изолирует вызовы в процессах, предоставляет ожидание результата и очистку. |
+| `main.py`, `example.py` | Демонстрационные точки входа прежних сценариев. Для работы приложения используется HTTP-сервис. |
+| `tests/` | Проверки формирования запросов и обработки ответов. |
+
+## Конфигурация
+
+- `OPENROUTER_API_KEY` — ключ OpenRouter. `llm_functions.py` загружает локальный `.env` через python-dotenv. Не публикуйте ключ.
+- `FLUGEL_LLM_MODEL` — модель по умолчанию для OpenRouter.
+- `OLLAMA_BASE_URL` — адрес Ollama по умолчанию, обычно `http://localhost:11434`.
+- `FLUGEL_STT_MODEL` — модель OpenRouter для отдельного маршрута `/transcribe`.
+
+Для выбора локальной модели передайте `is_local_model=true`, имя установленной модели и `ollama_base_url`. Ключ OpenRouter для этой ветки не нужен. Поддержка вызовов инструментов зависит от выбранной модели.
 
 ## HTTP API
 
-| Метод и путь | Назначение |
-| --- | --- |
-| `GET /health` | Проверить доступность LLM-сервиса |
-| `POST /chat` | Обычный запрос с `system_prompt` и `user_prompt` |
-| `POST /completion` | Completion с историей `messages` и схемами `tools` |
+| Метод | Путь | Вход и результат |
+| --- | --- | --- |
+| GET | `/health` | Состояние сервиса |
+| POST | `/chat` | `system_prompt`, `user_prompt`, параметры модели. Возвращает `content`. |
+| POST | `/completion` | `messages`, `tools`, параметры модели. Возвращает `message` с возможными tool calls. |
+| POST | `/transcribe` | Multipart MP3 до 15 МБ. Использует OpenRouter и возвращает `text` и `model`. |
 
-Пример запроса к `/chat`:
+Можно передать `timeout_seconds`. Сервис завершает ожидание задачи и освобождает ресурсы менеджера в блоке очистки. В обычном чате модели и инструменты координирует [Router](../Flugel_router/README.md).
 
-```json
-{
-  "system_prompt": "Отвечай кратко.",
-  "user_prompt": "Что такое Flugel?",
-  "timeout_seconds": 120
-}
+## Проверки
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path .).Path
+Set-Location Flugel_llm
+python -m pytest tests
 ```
 
-Completion возвращает поле `message` в формате OpenRouter; если модель решила вызвать инструмент, в нём присутствует `tool_calls`. Реальное исполнение инструментов выполняет Router, не LLM-сервис.
-
-Для `/chat` и `/completion` можно передать `model`, `is_local_model` и `ollama_base_url`. При `is_local_model: false` (по умолчанию) работает OpenRouter и выбирается идентификатор модели из `model`/`FLUGEL_LLM_MODEL`. При `is_local_model: true` запрос выполняется через `ChatOllama`; `model` принимает тег установленной модели, например `llama3.1:8b`, а `ollama_base_url` по умолчанию равен `http://localhost:11434`. В локальном режиме `OPENROUTER_API_KEY` не требуется.
-
-## Прямой вызов Python
-
-`llm_functions.llm_message(system_prompt, user_prompt)` и `llm_functions.llm_completion(messages, tools)` декорированы `@isolated_process`. Вызов возвращает `(manager, task_id)`, результат читается через `manager.get_result(task_id, timeout=...)`; после получения результатов вызывайте `manager.cleanup()`.
-
-Для готового примера используйте `python example.py`. `main.py` показывает несколько параллельных тем и создаёт реальные запросы к OpenRouter, поэтому для него также нужен ключ и доступ к сети.
-
-## Зависимости и обработка ошибок
-
-Клиент использует `requests`, `python-dotenv` и `Flugel_llm/process_runner.py`. Ошибки OpenRouter и таймауты передаются в API-ответ; ключ не возвращается клиентам. Не включайте HTTP-логи заголовков авторизации и не публикуйте сервис без сетевой защиты.
+Для реального запроса к OpenRouter или Ollama нужны доступный сервер и соответствующая конфигурация. Unit-тесты проверяют обработку данных без внешнего запроса.

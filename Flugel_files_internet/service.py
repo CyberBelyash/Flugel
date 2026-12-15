@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -6,6 +7,7 @@ from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field
 
 from core.bootstrap import build_jarvis_core
+from document_tools import DOCUMENT_TOOL_SPECS, DocumentService
 
 
 @asynccontextmanager
@@ -14,6 +16,7 @@ async def lifespan(app: FastAPI):
         search_provider=os.getenv("FLUGEL_WEB_SEARCH_PROVIDER", "ddgs"),
         workspace_root=os.getenv("FLUGEL_WORKSPACE_ROOT"),
     )
+    app.state.documents = DocumentService(app.state.registry.tools["file_crud"]["instance"].roots[0])
     try:
         yield
     finally:
@@ -57,8 +60,19 @@ def get_tools(request: Request) -> dict[str, list[dict[str, Any]]]:
         "tools": [
             {"type": "function", "function": schema}
             for schema in schemas
+        ] + [
+            {"type": "function", "function": {
+                "name": name, "description": description,
+                "parameters": model.model_json_schema(),
+            }}
+            for name, (model, description) in DOCUMENT_TOOL_SPECS.items()
         ]
     }
+
+
+@app.post("/document/{tool_name}")
+async def document_operation(tool_name: str, request: Request, params: dict[str, Any]) -> dict[str, Any]:
+    return await asyncio.to_thread(request.app.state.documents.execute, tool_name, params)
 
 
 @app.post("/file/search")

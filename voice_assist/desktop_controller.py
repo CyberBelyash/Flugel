@@ -5,13 +5,12 @@ import logging
 import mimetypes
 import os
 import re
-import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, Property, QSettings, QThread, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, QTimer, QUrl, Signal, Slot
 from PySide6.QtNetwork import (
     QHttpMultiPart,
     QHttpPart,
@@ -27,27 +26,31 @@ DEFAULT_TTS_MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_ru.pt"
 
 
 def _chat_context_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
-    return [
+    context = [
         {"role": item["role"], "content": item["content"]}
         for item in messages
         if item.get("role") in {"user", "assistant"}
         and isinstance(item.get("content"), str)
     ]
+    if messages and messages[-1].get("role") == "assistant" and context:
+        for output in messages[-1].get("tool_outputs") or []:
+            if not isinstance(output, dict) or output.get("function") != "document_crud":
+                continue
+            result = output.get("output")
+            if isinstance(result, dict) and result.get("requires_confirmation"):
+                arguments = output.get("arguments")
+                arguments = arguments if isinstance(arguments, dict) else {}
+                context[-1]["content"] += "\nОжидается подтверждение удаления документа. " + json.dumps(
+                    {"path": arguments.get("path"),
+                     "confirmation_token": result.get("confirmation_token")}, ensure_ascii=False
+                )
+    return context
 
-
-class _RecordThread(QThread):
-    recorded = Signal(str)
-    failed = Signal(str)
-
-    def run(self) -> None:
-        try:
-            from api.recorder import record_to_wav
-
-            path = str(Path(tempfile.gettempdir()) / f"flugel-{uuid.uuid4().hex}.wav")
-            self.recorded.emit(record_to_wav(path, duration=5.0))
-        except Exception as exc:
-            logger.exception("Microphone recording failed")
-            self.failed.emit(str(exc))
+def _voice_command_text(text: str) -> str:
+    match = re.search(r"\bпоехали\b", text, re.IGNORECASE)
+    if not match or len(text[:match.start()].split()) > 3:
+        return ""
+    return text[match.end():].lstrip(" ,.:;!?—-\n\t").strip()
 
 
 class DesktopController(QObject):
@@ -60,6 +63,10 @@ class DesktopController(QObject):
     documentsChanged = Signal()
     workspaceFilesChanged = Signal()
     voiceEnabledChanged = Signal()
+    microphoneChanged = Signal()
+    voiceStatusChanged = Signal()
+    microphoneTestChanged = Signal()
+    autoListenChanged = Signal()
     modelSettingsChanged = Signal()
     modelSettingsStatusChanged = Signal()
     settingsBusyChanged = Signal()
@@ -106,7 +113,17 @@ class DesktopController(QObject):
         self._workspace_files: list[dict[str, Any]] = []
         self._session_id = str(uuid.uuid4())
         self._conversation_title = "Новый чат"
-        self._record_thread: _RecordThread | None = None
+        self._voice_listener = None
+        self._microphone_index = int(self._settings.value("microphoneIndex", -1, type=int))
+        self._microphones = [{"index": -1, "name": "По умолчанию"}]
+        self._playback_active = False
+        self._auto_listen = self._settings.value("listenOnStartup", True, type=bool)
+        self._voice_status = ""
+        self._microphone_test = None
+        self._microphone_level = 0.0
+        self._microphone_test_status = ""
+        self._pending_audio: list[bytes] = []
+        self._pending_files: list[tuple[bytes, str, bool]] = []
         self._transcribing = False
         self._voice_queue: list[str] = []
         self._load_conversation()
@@ -137,6 +154,109 @@ class DesktopController(QObject):
     @Property(bool, notify=voiceEnabledChanged)
     def voiceEnabled(self) -> bool:
         return self._voice_enabled
+
+    @Property("QVariantList", notify=microphoneChanged)
+    def microphoneDevices(self):
+        return self._microphones
+
+    @Property(int, notify=microphoneChanged)
+    def microphoneIndex(self):
+        return self._microphone_index
+
+    @Property(bool, notify=autoListenChanged)
+    def listenOnStartup(self):
+        return self._auto_listen
+
+    @Slot(bool)
+    def setListenOnStartup(self, enabled):
+        self._auto_listen = enabled
+        self._settings.setValue("listenOnStartup", enabled)
+        self.autoListenChanged.emit()
+
+    @Property(str, notify=voiceStatusChanged)
+    def voiceStatus(self):
+        return self._voice_status
+
+    @Property(bool, notify=microphoneTestChanged)
+    def microphoneTesting(self):
+        return self._microphone_test is not None
+
+    @Property(float, notify=microphoneTestChanged)
+    def microphoneLevel(self):
+        return self._microphone_level
+
+    @Property(str, notify=microphoneTestChanged)
+    def microphoneTestStatus(self):
+        return self._microphone_test_status
+
+    @Slot()
+    def testMicrophone(self):
+        if self._recording or self._microphone_test is not None:
+            return
+        from api.voice_listener import MicrophoneTest
+
+        device = None if self._microphone_index < 0 else self._microphone_index
+        worker = MicrophoneTest(device=device, parent=self)
+        self._microphone_test = worker
+        self._microphone_level = 0.0
+        self._microphone_test_status = "Говорите в микрофон в течение 4 секунд…"
+        worker.level.connect(self._on_microphone_level)
+        worker.result.connect(self._on_microphone_test_result)
+        worker.finished.connect(self._on_microphone_test_finished)
+        self.microphoneTestChanged.emit()
+        worker.start()
+
+    @Slot(float)
+    def _on_microphone_level(self, level):
+        self._microphone_level = level
+        self.microphoneTestChanged.emit()
+
+    @Slot(str)
+    def _on_microphone_test_result(self, message):
+        self._microphone_test_status = message
+        self.microphoneTestChanged.emit()
+
+    @Slot()
+    def _on_microphone_test_finished(self):
+        worker = self._microphone_test
+        self._microphone_test = None
+        self._microphone_level = 0.0
+        if worker:
+            worker.deleteLater()
+        self.microphoneTestChanged.emit()
+
+    @Slot()
+    def refreshMicrophones(self):
+        devices = [{"index": -1, "name": "По умолчанию"}]
+        try:
+            import sounddevice as sd
+            hosts = sd.query_hostapis()
+            for index, device in enumerate(sd.query_devices()):
+                if device["max_input_channels"] > 0:
+                    devices.append({
+                        "index": index,
+                        "name": f'{device["name"]} · {hosts[device["hostapi"]]["name"]}',
+                    })
+        except Exception:
+            logger.exception("Could not enumerate microphones")
+        self._microphones = devices
+        if not any(d["index"] == self._microphone_index for d in devices):
+            self._microphone_index = -1
+        self.microphoneChanged.emit()
+
+    @Slot(int)
+    def setMicrophone(self, index):
+        if self._recording or self._microphone_test is not None or not any(d["index"] == index for d in self._microphones):
+            return
+        self._microphone_index = index
+        self._settings.setValue("microphoneIndex", index)
+        self.microphoneChanged.emit()
+
+    @Slot(bool)
+    def setPlaybackActive(self, active):
+        self._playback_active = active
+        if self._voice_listener:
+            self._voice_listener.set_paused(active)
 
     @Property(str, notify=modelSettingsChanged)
     def llmModel(self) -> str:
@@ -210,6 +330,7 @@ class DesktopController(QObject):
     def apiBaseUrl(self) -> str:
         return self._base_url
 
+    @Slot(str)
     def _set_status(self, message: str) -> None:
         self._status = message
         self.statusChanged.emit()
@@ -246,6 +367,8 @@ class DesktopController(QObject):
         self._startup_complete = True
         self._startup_timer.stop()
         self.startupCompleteChanged.emit()
+        if self._auto_listen:
+            QTimer.singleShot(0, self.startRecording)
         QTimer.singleShot(0, self.loadApps)
         if self._settings.contains("sttModelUrl") or self._settings.contains("ttsModelUrl"):
             QTimer.singleShot(500, self._apply_saved_speech_models)
@@ -649,13 +772,29 @@ class DesktopController(QObject):
 
     @Slot()
     def startRecording(self) -> None:
-        if self._recording:
-            self.stopRecording()
+        if self._recording or self._voice_listener is not None or self._microphone_test is not None:
             return
+        from api.voice_listener import VoiceListener
+
+        device = None if self._microphone_index < 0 else self._microphone_index
+        listener = VoiceListener(device=device, parent=self)
+        listener.set_paused(self._playback_active)
+        listener.status.connect(self._on_voice_status)
+        listener.commandReady.connect(self._on_voice_command)
+        listener.finished.connect(self._voice_listener_finished)
+        self._voice_listener = listener
         self._recording = True
         self.recordingChanged.emit()
-        self._set_status("Непрерывная запись…")
-        self._start_record_chunk()
+        self._on_voice_status("Запускаю микрофон…")
+        listener.start()
+
+    @Slot(str)
+    def _on_voice_status(self, message):
+        if not self._recording:
+            return
+        self._voice_status = message
+        self.voiceStatusChanged.emit()
+        self._set_status(message)
 
     @Slot()
     def stopRecording(self) -> None:
@@ -663,36 +802,50 @@ class DesktopController(QObject):
             return
         self._recording = False
         self.recordingChanged.emit()
-        self._set_status("Запись остановлена")
+        self._voice_status = ""
+        self.voiceStatusChanged.emit()
+        if self._voice_listener:
+            self._voice_listener.request_stop()
+        self._set_status("Останавливаю микрофон…")
 
-    def _start_record_chunk(self) -> None:
-        if (
-            not self._recording
-            or self._transcribing
-            or (self._record_thread and self._record_thread.isRunning())
-        ):
-            return
-        self._record_thread = _RecordThread(self)
-        self._record_thread.recorded.connect(self._on_recorded)
-        self._record_thread.failed.connect(self._on_record_failed)
-        self._record_thread.start()
-
-    def _on_recorded(self, path: str) -> None:
-        self._record_thread = None
-        self._transcribe_file(path, auto_send=True)
-
-    def _on_record_failed(self, error: str) -> None:
+    @Slot()
+    def _voice_listener_finished(self):
+        listener = self._voice_listener
+        self._voice_listener = None
+        if listener:
+            listener.deleteLater()
         self._recording = False
         self.recordingChanged.emit()
-        self._set_status(f"Ошибка записи: {error}")
-        self.errorRaised.emit(f"Не удалось записать аудио: {error}")
+        if self._status == "Останавливаю микрофон…":
+            self._set_status("Микрофон остановлен")
+
+    @Slot(object)
+    def _on_voice_command(self, content):
+        if len(self._pending_audio) >= 8:
+            self._set_status("Очередь голосовых команд заполнена")
+            return
+        self._pending_audio.append(content)
+        self._drain_voice_audio()
+
+    def _drain_voice_audio(self):
+        if self._transcribing:
+            return
+        if self._pending_files:
+            content, filename, auto_send = self._pending_files.pop(0)
+            self._transcribe_audio(content, filename, auto_send=auto_send, wake_word=False)
+            return
+        if not self._pending_audio:
+            return
+        self._transcribe_audio(self._pending_audio.pop(0), "command.wav",
+                               auto_send=True, wake_word=True)
 
     @Slot(str)
     def transcribeFile(self, path: str) -> None:
         self._transcribe_file(path, auto_send=True)
 
     def _transcribe_file(self, path: str, *, auto_send: bool) -> None:
-        if self._transcribing:
+        if len(self._pending_files) >= 8:
+            self.errorRaised.emit("Очередь аудиофайлов заполнена")
             return
         audio_path = Path(QUrl(path).toLocalFile() if path.startswith("file:") else path)
         if not audio_path.is_file():
@@ -702,6 +855,9 @@ class DesktopController(QObject):
             self.errorRaised.emit("Поддерживаются только файлы WAV и MP3")
             return
         try:
+            if audio_path.stat().st_size > 15 * 1024 * 1024:
+                self.errorRaised.emit("Аудиофайл превышает 15 МБ")
+                return
             content = audio_path.read_bytes()
         except OSError as exc:
             self.errorRaised.emit(f"Не удалось прочитать аудиофайл: {exc}")
@@ -709,6 +865,14 @@ class DesktopController(QObject):
         if not content or len(content) > 15 * 1024 * 1024:
             self.errorRaised.emit("Аудиофайл пуст или превышает 15 МБ")
             return
+        # Attached files are transcribed in full without a wake word.
+        self._pending_files.append((content, audio_path.name, auto_send))
+        if self._transcribing:
+            self._set_status("Аудиофайл ожидает распознавания")
+        self._drain_voice_audio()
+
+    def _transcribe_audio(self, content: bytes, filename: str, *, auto_send: bool,
+                          wake_word: bool) -> None:
         self._transcribing = True
         self._set_status("Распознаю речь…")
 
@@ -719,22 +883,24 @@ class DesktopController(QObject):
                 self.errorRaised.emit(error or "Не удалось распознать речь")
             else:
                 text = data.get("text")
+                if isinstance(text, str) and wake_word:
+                    text = _voice_command_text(text)
                 if not isinstance(text, str) or not text.strip():
                     self._set_status("В аудио не распознана речь")
-                    self.errorRaised.emit("В аудио не распознана речь")
+                    if not wake_word:
+                        self.errorRaised.emit("В аудио не распознана речь")
                 elif auto_send:
                     self._set_status("Речь распознана")
                     self._send_voice_message(text.strip())
                 else:
                     self._set_status("Речь распознана")
                     self.transcriptionReady.emit(text.strip())
-            if self._recording and auto_send:
-                QTimer.singleShot(0, self._start_record_chunk)
+            QTimer.singleShot(0, self._drain_voice_audio)
 
         self._request(
             "/api/transcribe",
             method="POST",
-            upload=(audio_path.name, content),
+            upload=(filename, content),
             callback=completed,
         )
 
@@ -802,5 +968,9 @@ class DesktopController(QObject):
         self._settings.setValue("conversation", json.dumps(value, ensure_ascii=False))
 
     def shutdown(self) -> None:
-        if self._record_thread and self._record_thread.isRunning():
-            self._record_thread.wait(2000)
+        if self._microphone_test:
+            self._microphone_test.request_stop()
+            self._microphone_test.wait()
+        if self._voice_listener:
+            self._voice_listener.request_stop()
+            self._voice_listener.wait()

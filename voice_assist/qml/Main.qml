@@ -72,8 +72,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
-                        width: 34
-                        height: 34
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 34
                         radius: 11
                         color: Theme.accent
                         Label {
@@ -111,6 +111,7 @@ ApplicationWindow {
                     delegate: Button {
                         required property int index
                         required property var modelData
+                        objectName: "nav:" + index
                         Layout.fillWidth: true
                         Layout.preferredHeight: 46
                         text: modelData.title
@@ -166,8 +167,8 @@ ApplicationWindow {
                         anchors.margins: 12
                         spacing: 10
                         Rectangle {
-                            width: 9
-                            height: 9
+                            Layout.preferredWidth: 9
+                            Layout.preferredHeight: 9
                             radius: 5
                             color: parent.parent.anyServiceUp ? Theme.success : Theme.error
                         }
@@ -206,6 +207,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.leftMargin: 28
                     anchors.rightMargin: 28
+                    spacing: 10
                     Label {
                         text: root.pageTitles[root.activePage]
                         color: Theme.textMain
@@ -213,26 +215,19 @@ ApplicationWindow {
                         font.bold: true
                         Layout.fillWidth: true
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "newChatButton"
                         visible: root.activePage === 0
                         text: "＋  Новый чат"
+                        Layout.preferredWidth: 112
+                        Layout.preferredHeight: 36
                         enabled: root.controllerReady
                         onClicked: if (root.controllerReady) root.controller.newChat()
-                        background: Rectangle {
-                            radius: 9
-                            color: parent.hovered ? Theme.bgPanel2 : Theme.bgPanel
-                            border.color: Theme.border
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: Theme.textMain
-                            font.pixelSize: 12
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
                     Rectangle {
-                        Layout.preferredWidth: 230
+                        id: healthBadge
+                        Layout.preferredWidth: 180
+                        Layout.minimumWidth: 110
                         Layout.preferredHeight: 38
                         radius: 19
                         color: Theme.bgPanel
@@ -244,10 +239,10 @@ ApplicationWindow {
                             anchors.leftMargin: 12
                             spacing: 8
                             Rectangle {
-                                width: 8
-                                height: 8
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 8
                                 radius: 4
-                                color: parent.parent.anyServiceUp ? Theme.success : Theme.error
+                                color: healthBadge.anyServiceUp ? Theme.success : Theme.error
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -258,21 +253,13 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Button {
+                    ActionButton {
+                        objectName: "healthRefresh"
                         text: "↻"
+                        Layout.preferredWidth: 38
+                        Layout.preferredHeight: 36
                         enabled: root.controllerReady
                         onClicked: if (root.controllerReady) root.controller.refreshHealth()
-                        background: Rectangle {
-                            radius: 9
-                            color: parent.hovered ? Theme.bgPanel2 : "transparent"
-                        }
-                        contentItem: Label {
-                            text: parent.text
-                            color: Theme.textMuted
-                            font.pixelSize: 20
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
                 }
             }
@@ -281,29 +268,25 @@ ApplicationWindow {
             // и присваивает ему controller в onLoaded.
             // Это полностью убирает TypeError "Cannot read property ... of null"
             // в SettingsScreen и других экранах.
+            Component { id: dialogPage; MainScreen { controller: root.controller } }
+            Component { id: applicationsPage; ApplicationsScreen { controller: root.controller } }
+            Component { id: documentsPage; DocumentsScreen { controller: root.controller } }
+            Component { id: logsPage; LogsScreen { controller: root.controller } }
+            Component { id: settingsPage; SettingsScreen { controller: root.controller } }
             Loader {
                 id: pageLoader
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 active: root.controllerReady
-                source: {
-                    if (!root.controllerReady) return ""
+                sourceComponent: {
+                    if (!root.controllerReady) return null
                     switch (root.activePage) {
-                    case 0: return "MainScreen.qml"
-                    case 1: return "ApplicationsScreen.qml"
-                    case 2: return "DocumentsScreen.qml"
-                    case 3: return "LogsScreen.qml"
-                    case 4: return "SettingsScreen.qml"
-                    default: return ""
-                    }
-                }
-                onLoaded: {
-                    if (item) item.controller = root.controller
-                }
-                Connections {
-                    target: root
-                    function onControllerChanged() {
-                        if (pageLoader.item) pageLoader.item.controller = root.controller
+                    case 0: return dialogPage
+                    case 1: return applicationsPage
+                    case 2: return documentsPage
+                    case 3: return logsPage
+                    case 4: return settingsPage
+                    default: return null
                     }
                 }
             }
@@ -313,6 +296,8 @@ ApplicationWindow {
     MediaPlayer {
         id: ttsPlayer
         audioOutput: AudioOutput { volume: 1.0 }
+        onPlaybackStateChanged: if (root.controllerReady)
+            root.controller.setPlaybackActive(playbackState === MediaPlayer.PlayingState)
         onErrorOccurred: function(error, errorString) {
             if (root.controllerReady) root.controller.errorRaised("Не удалось воспроизвести ответ: " + errorString)
         }

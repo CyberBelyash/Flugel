@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 import httpx
 from langchain_core.tools import StructuredTool, tool
+from Flugel_files_internet.document_tools import DOCUMENT_TOOL_SPECS
 
 
 def _normalize_workspace_path(path: str) -> str:
@@ -269,6 +270,13 @@ async def type_text(window_id: int, text: str) -> dict[str, Any]:
     )
 
 
+def _document_tool(name, model, description) -> StructuredTool:
+    async def invoke(**kwargs):
+        return await _call_tool_service("files", "POST", f"/document/{name}", kwargs)
+
+    return StructuredTool(name=name, description=description, args_schema=model, coroutine=invoke)
+
+
 LOCAL_TOOLS: dict[str, StructuredTool] = {
     item.name: item
     for item in (
@@ -287,6 +295,10 @@ LOCAL_TOOLS: dict[str, StructuredTool] = {
         type_text,
     )
 }
+LOCAL_TOOLS.update({
+    name: _document_tool(name, model, description)
+    for name, (model, description) in DOCUMENT_TOOL_SPECS.items()
+})
 
 
 def local_tool_schemas() -> list[dict[str, Any]]:

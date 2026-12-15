@@ -15,175 +15,151 @@ Item {
         { key: "stt", label: "STT · Vosk", url: "127.0.0.1:8101" },
         { key: "tts", label: "TTS · Silero", url: "127.0.0.1:8102" }
     ]
+    onControllerChanged: if (controller) controller.refreshMicrophones()
 
     ScrollView {
+        id: scroll
+        objectName: "settingsScroll"
         anchors.fill: parent
         anchors.leftMargin: 28
         anchors.rightMargin: 28
         anchors.bottomMargin: 24
         clip: true
+        contentWidth: availableWidth
+        contentHeight: settingsColumn.implicitHeight
+        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AlwaysOff }
 
         ColumnLayout {
-            width: parent.width
-            spacing: 18
+            id: settingsColumn
+            width: scroll.availableWidth
+            spacing: 16
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 555
+                Layout.preferredHeight: modelFields.implicitHeight + 40
                 radius: 16
                 color: Theme.bgPanel
                 border.color: Theme.border
                 ColumnLayout {
+                    id: modelFields
                     anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 12
+                    anchors.margins: 20
+                    spacing: 10
                     Label {
                         text: "Модели"
                         color: Theme.textMain
-                        font.pixelSize: 17
+                        font.pixelSize: 18
                         font.bold: true
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: "Укажите модель OpenRouter или локальную Ollama. При включённой локальной модели запросы идут через ChatOllama. Новые речевые модели загрузятся при сохранении."
+                        text: "Укажите модель OpenRouter или подключите локальную Ollama."
                         color: Theme.textMuted
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
-                    Label {
-                        text: "Модель / идентификатор · например llama3.1:8b"
-                        color: Theme.textMain
-                        font.pixelSize: 12
-                    }
+                    Label { text: "Идентификатор модели"; color: Theme.textMain }
                     TextField {
                         id: llmModelField
+                        leftPadding: 12
+                        verticalAlignment: TextInput.AlignVCenter
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 40
                         text: screen.controller.llmModel
-                        placeholderText: "например, provider/model:free"
-                        color: Theme.textMain
                         selectByMouse: true
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: Theme.bgDark
-                            border.color: Theme.border
-                        }
+                        color: Theme.textMain
+                        placeholderTextColor: Theme.textMuted
+                        background: Rectangle { radius: 8; color: Theme.bgDark; border.color: llmModelField.activeFocus ? Theme.accent : Theme.border }
                     }
                     CheckBox {
                         id: localModelCheck
-                        text: "Это локальная модель?"
+                        objectName: "localModelCheck"
+                        text: "Локальная модель Ollama"
+                        implicitWidth: 210
+                        implicitHeight: 32
+                        padding: 0
                         checked: screen.controller.isLocalModel
+                        indicator: Rectangle {
+                            x: 0
+                            y: (localModelCheck.height - height) / 2
+                            width: 20
+                            height: 20
+                            radius: 5
+                            color: localModelCheck.checked ? Theme.accent : Theme.bgDark
+                            border.color: localModelCheck.checked ? Theme.accentHi : Theme.border
+                            Label {
+                                anchors.centerIn: parent
+                                visible: localModelCheck.checked
+                                text: "✓"
+                                color: "white"
+                            }
+                        }
+                        contentItem: Label {
+                            leftPadding: 30
+                            text: localModelCheck.text
+                            color: Theme.textMain
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                     Label {
                         visible: localModelCheck.checked
                         text: "URL Ollama-сервера"
                         color: Theme.textMain
-                        font.pixelSize: 12
                     }
                     TextField {
                         id: ollamaUrlField
+                        leftPadding: 12
+                        verticalAlignment: TextInput.AlignVCenter
                         visible: localModelCheck.checked
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 40
                         text: screen.controller.ollamaBaseUrl
-                        placeholderText: "http://localhost:11434"
-                        color: Theme.textMain
                         selectByMouse: true
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: Theme.bgDark
-                            border.color: Theme.border
-                        }
-                    }
-                    Label {
-                        text: "STT-модель Vosk · URL ZIP-архива"
                         color: Theme.textMain
-                        font.pixelSize: 12
+                        background: Rectangle { radius: 8; color: Theme.bgDark; border.color: ollamaUrlField.activeFocus ? Theme.accent : Theme.border }
                     }
+                    Label { text: "STT · URL архива Vosk"; color: Theme.textMain }
                     TextField {
                         id: sttModelField
+                        leftPadding: 12
+                        verticalAlignment: TextInput.AlignVCenter
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 40
                         text: screen.controller.sttModelUrl
-                        placeholderText: "https://…/vosk-model.zip"
-                        color: Theme.textMain
                         selectByMouse: true
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: Theme.bgDark
-                            border.color: Theme.border
-                        }
-                    }
-                    Label {
-                        text: "TTS-модель Silero · URL файла .pt"
                         color: Theme.textMain
-                        font.pixelSize: 12
+                        background: Rectangle { radius: 8; color: Theme.bgDark; border.color: sttModelField.activeFocus ? Theme.accent : Theme.border }
                     }
+                    Label { text: "TTS · URL модели Silero"; color: Theme.textMain }
                     TextField {
                         id: ttsModelField
+                        leftPadding: 12
+                        verticalAlignment: TextInput.AlignVCenter
                         Layout.fillWidth: true
+                        Layout.preferredHeight: 40
                         text: screen.controller.ttsModelUrl
-                        placeholderText: "https://…/model.pt"
-                        color: Theme.textMain
                         selectByMouse: true
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: Theme.bgDark
-                            border.color: Theme.border
-                        }
+                        color: Theme.textMain
+                        background: Rectangle { radius: 8; color: Theme.bgDark; border.color: ttsModelField.activeFocus ? Theme.accent : Theme.border }
                     }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 12
-                        Button {
-                            text: screen.controller.settingsBusy
-                                  ? "Загрузка моделей…"
-                                  : "Сохранить и применить"
+                        ActionButton {
+                            objectName: "saveModels"
+                            text: screen.controller.settingsBusy ? "Загрузка…" : "Сохранить"
+                            primary: true
+                            Layout.preferredWidth: 112
                             enabled: !screen.controller.settingsBusy
                             onClicked: screen.controller.applyModelSettings(
-                                llmModelField.text,
-                                localModelCheck.checked,
-                                ollamaUrlField.text,
-                                sttModelField.text,
-                                ttsModelField.text
-                            )
-                            background: Rectangle {
-                                radius: 8
-                                color: parent.enabled ? Theme.accent : Theme.bgDark
-                            }
-                            contentItem: Label {
-                                text: parent.text
-                                color: Theme.textMain
-                                font.pixelSize: 11
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                                llmModelField.text, localModelCheck.checked, ollamaUrlField.text,
+                                sttModelField.text, ttsModelField.text)
                         }
                         Label {
                             Layout.fillWidth: true
                             text: screen.controller.modelSettingsStatus
-                            color: screen.controller.settingsBusy ? Theme.accentHi : Theme.textMuted
-                            font.pixelSize: 11
+                            color: Theme.textMuted
                             wrapMode: Text.Wrap
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 1
-                        color: Theme.border
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: "Озвучивать ответы"
-                            color: Theme.textMain
-                            font.pixelSize: 12
-                        }
-                        Switch {
-                            checked: screen.controller.voiceEnabled
-                            onToggled: screen.controller.setVoiceEnabled(checked)
                         }
                     }
                 }
@@ -191,48 +167,180 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 420
+                Layout.preferredHeight: audioFields.implicitHeight + 40
                 radius: 16
                 color: Theme.bgPanel
                 border.color: Theme.border
                 ColumnLayout {
+                    id: audioFields
                     anchors.fill: parent
-                    anchors.margins: 22
-                    spacing: 12
+                    anchors.margins: 20
+                    spacing: 10
+                    Label {
+                        text: "Звук и микрофон"
+                        color: Theme.textMain
+                        font.pixelSize: 18
+                        font.bold: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: "Устройство ввода"
+                            color: Theme.textMain
+                        }
+                        ActionButton {
+                            text: "Обновить"
+                            onClicked: screen.controller.refreshMicrophones()
+                        }
+                    }
+                    DarkComboBox {
+                        id: microphoneBox
+                        objectName: "microphoneBox"
+                        Layout.fillWidth: true
+                        model: screen.controller.microphoneDevices
+                        textRole: "name"
+                        valueRole: "index"
+                        currentIndex: {
+                            var devices = screen.controller.microphoneDevices || []
+                            for (var i = 0; i < devices.length; ++i)
+                                if (devices[i].index === screen.controller.microphoneIndex) return i
+                            return 0
+                        }
+                        enabled: !screen.controller.recording && !screen.controller.microphoneTesting
+                        onActivated: function(index) {
+                            screen.controller.setMicrophone(screen.controller.microphoneDevices[index].index)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Выберите микрофон, который передаёт звук. В диалоге включите микрофон и скажите «поехали», затем команду."
+                        color: Theme.textMuted
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 12
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ActionButton {
+                            objectName: "testMicrophone"
+                            text: screen.controller.microphoneTesting ? "Проверяю…" : "Проверить микрофон"
+                            enabled: !screen.controller.recording && !screen.controller.microphoneTesting
+                            onClicked: screen.controller.testMicrophone()
+                        }
+                        ActionButton {
+                            text: screen.controller.recording ? "Остановить" : "Слушать"
+                            enabled: !screen.controller.microphoneTesting
+                            onClicked: {
+                                if (screen.controller.recording) screen.controller.stopRecording()
+                                else screen.controller.startRecording()
+                            }
+                        }
+                        ProgressBar {
+                            id: levelMeter
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 12
+                            from: 0
+                            to: 1
+                            value: screen.controller.microphoneLevel
+                            background: Rectangle { radius: 5; color: Theme.bgDark; border.color: Theme.border }
+                            contentItem: Item {
+                                Rectangle {
+                                    width: parent.width * levelMeter.position
+                                    height: parent.height
+                                    radius: 5
+                                    color: Theme.accent
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: screen.controller.microphoneTestStatus
+                        color: Theme.textMuted
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 12
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            text: "Ожидать «поехали» при запуске"
+                            color: Theme.textMain
+                        }
+                        ActionButton {
+                            text: screen.controller.listenOnStartup ? "Включено" : "Выключено"
+                            primary: screen.controller.listenOnStartup
+                            onClicked: screen.controller.setListenOnStartup(!screen.controller.listenOnStartup)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { Layout.fillWidth: true; text: "Озвучивать ответы"; color: Theme.textMain }
+                        Switch {
+                            id: voiceSwitch
+                            objectName: "voiceSwitch"
+                            implicitWidth: 48
+                            implicitHeight: 28
+                            padding: 0
+                            checked: screen.controller.voiceEnabled
+                            onToggled: screen.controller.setVoiceEnabled(checked)
+                            indicator: Rectangle {
+                                width: 44
+                                height: 24
+                                x: 2
+                                y: (voiceSwitch.height - height) / 2
+                                radius: 12
+                                color: voiceSwitch.checked ? Theme.accent : Theme.bgDark
+                                border.color: voiceSwitch.checked ? Theme.accentHi : Theme.border
+                                Rectangle {
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    x: voiceSwitch.checked ? parent.width - width - 3 : 3
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: voiceSwitch.checked ? "white" : Theme.textMuted
+                                }
+                            }
+                            contentItem: Item {}
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: serviceFields.implicitHeight + 40
+                radius: 16
+                color: Theme.bgPanel
+                border.color: Theme.border
+                ColumnLayout {
+                    id: serviceFields
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
                         Label {
                             Layout.fillWidth: true
                             text: "Состояние сервисов"
                             color: Theme.textMain
-                            font.pixelSize: 17
+                            font.pixelSize: 18
                             font.bold: true
                         }
-                        Button {
-                            text: "Проверить"
-                            onClicked: screen.controller.refreshHealth()
-                            background: Rectangle {
-                                radius: 8
-                                color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
-                            }
-                            contentItem: Label {
-                                text: parent.text
-                                color: Theme.textMuted
-                                font.pixelSize: 11
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                        }
+                        ActionButton { objectName: "servicesRefresh"; text: "Проверить"; onClicked: screen.controller.refreshHealth() }
                     }
                     Repeater {
                         model: screen.serviceNames
                         delegate: RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 38
+                            Layout.preferredHeight: 30
+                            spacing: 10
                             Rectangle {
-                                width: 8
-                                height: 8
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 8
                                 radius: 4
                                 color: screen.controller.services[modelData.key] ? Theme.success : Theme.error
                             }
@@ -240,17 +348,12 @@ Item {
                                 Layout.fillWidth: true
                                 text: modelData.label
                                 color: Theme.textMain
-                                font.pixelSize: 12
                             }
-                            Label {
-                                text: modelData.url
-                                color: Theme.textMuted
-                                font.pixelSize: 11
-                            }
+                            Label { text: modelData.url; color: Theme.textMuted; font.pixelSize: 11 }
                             Label {
                                 text: screen.controller.services[modelData.key] ? "онлайн" : "нет связи"
                                 color: screen.controller.services[modelData.key] ? Theme.success : Theme.error
-                                font.pixelSize: 10
+                                font.pixelSize: 11
                             }
                         }
                     }

@@ -20,6 +20,7 @@ from Flugel_abstract_classes_interfases_handlers.environment_handlers import (
     WebSearchEnvironmentHandler,
 )
 from Flugel_router.tools import LOCAL_TOOLS, local_tool_schemas
+from Flugel_files_internet.document_tools import DOCUMENT_TOOL_SPECS
 
 
 class RouteRequest(BaseModel):
@@ -63,8 +64,30 @@ TOOL_ENDPOINTS = {
     "launch_application": ("executor", "POST", "/execute"),
     "activate_window": ("executor", "POST", "/windows/activate"),
     "type_text": ("executor", "POST", "/windows/type"),
+    **{name: ("files", "POST", f"/document/{name}") for name in DOCUMENT_TOOL_SPECS},
 }
 MAX_TOOL_ROUNDS = 100
+DOCUMENT_CONFIRMATION_MARKER = "\nОжидается подтверждение удаления документа. "
+
+
+def _document_confirmation_allowed(messages: list[dict], token: str | None) -> bool:
+    if not token or len(messages) < 2:
+        return False
+    previous, latest = messages[-2:]
+    if previous.get("role") != "assistant" or latest.get("role") != "user":
+        return False
+    answer = str(latest.get("content", "")).strip().lower().strip(" .!?,")
+    if answer not in {"да", "подтверждаю", "подтвердить", "удали", "yes", "confirm"}:
+        return False
+    content = previous.get("content", "")
+    if not isinstance(content, str) or DOCUMENT_CONFIRMATION_MARKER not in content:
+        return False
+    try:
+        pending = json.loads(content.rsplit(DOCUMENT_CONFIRMATION_MARKER, 1)[1])
+    except (ValueError, TypeError):
+        return False
+    return isinstance(pending, dict) and pending.get("confirmation_token") == token
+
 WEB_SEARCH_INTENT = re.compile(
     r"погод|новост|актуальн|сейчас|сегодня|на этой неделе|последн|"
     r"найди.{0,30}(?:интернет|сайт|информац|данн)|поищи|"
@@ -115,6 +138,10 @@ def _format_web_search_result(result: Any, query: str) -> str:
 
 
 def _file_action(operation: str | None, arguments: dict[str, Any]) -> str | None:
+    if operation in {"create", "update"}:
+        return operation
+    if operation == "confirm":
+        return "delete"
     if operation in {"read", "list", "info", "search"}:
         return "read"
     if operation == "write":
@@ -290,6 +317,19 @@ async def _route_llm_with_tools(
         },
         *messages,
     ]
+    messages.insert(1, {
+        "role": "system",
+        "content": (
+            "Для PDF и DOCX используй document_crud с полным Markdown. "
+            "Формулы записывай как $...$ или отдельным блоком $$, таблицы как Markdown. "
+            "document_formula и document_table помогают подготовить фрагменты. "
+            "Перед точечной правкой прочитай исходный Markdown через document_crud read. "
+            "Удаление через confirm выполняй только после явного подтверждения пользователя "
+            "и передачи полученного confirmation_token. После запроса удаления спроси подтверждение. "
+            "При ответе «да» используй токен из записи об ожидающем подтверждении в истории. "
+            "Для отчёта о балансировке доступен schedule_report."
+        ),
+    })
 
     requested_search = _requested_web_search(messages)
     web_search_text = None
@@ -434,7 +474,11 @@ async def _route_llm_with_tools(
             except (TypeError, ValueError) as exc:
                 tool_result: Any = {"error": f"Invalid tool arguments: {exc}"}
             else:
-                if is_local_model:
+                if (tool_name == "document_crud" and arguments.get("operation") == "confirm"
+                    and not _document_confirmation_allowed(
+                        payload.get("messages") or [], arguments.get("confirmation_token"))):
+                    tool_result = {"success": False, "error": "Требуется явное подтверждение пользователя"}
+                elif is_local_model:
                     local_tool = LOCAL_TOOLS.get(tool_name)
                     if local_tool is None:
                         tool_result = {"error": f"Unknown local tool: {tool_name}"}
@@ -477,12 +521,18 @@ async def _route_llm_with_tools(
                 "write_file",
                 "append_file",
                 "create_directory",
+                "schedule_report",
             } or (
                 tool_name == "file_crud"
                 and arguments.get("operation") in {"write", "append", "delete", "move", "mkdir"}
+            ) or (
+                tool_name == "document_crud"
+                and arguments.get("operation") in {"create", "update", "delete", "confirm"}
             )
             if is_mutation:
                 if isinstance(tool_result, dict) and tool_result.get("success") is True:
+                    last_mutation_failure = None
+                elif isinstance(tool_result, dict) and tool_result.get("requires_confirmation"):
                     last_mutation_failure = None
                 else:
                     error = (
@@ -500,6 +550,8 @@ async def _route_llm_with_tools(
                 "write_file",
                 "append_file",
                 "create_directory",
+                "document_crud",
+                "schedule_report",
             } and isinstance(tool_result, dict):
                 if tool_result.get("success") is True:
                     operation = tool_result.get("operation", arguments.get("operation"))

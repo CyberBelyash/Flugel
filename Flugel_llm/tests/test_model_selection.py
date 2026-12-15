@@ -3,7 +3,7 @@ import llm_functions
 from types import SimpleNamespace
 import uuid
 
-from Flugel_router.tools import LOCAL_TOOLS
+from Flugel_router.tools import local_tool_schemas
 
 
 class FakeManager:
@@ -66,7 +66,7 @@ def test_local_completion_does_not_require_openrouter_key(monkeypatch):
     assert calls == [("llama3.1:8b", True, "http://127.0.0.1:11434")]
 
 
-def test_ollama_completion_passes_python_functions_and_converts_tool_calls(monkeypatch):
+def test_ollama_completion_passes_schemas_and_converts_tool_calls(monkeypatch):
     observed = {}
 
     class FakeOllamaClient:
@@ -117,7 +117,7 @@ def test_ollama_completion_passes_python_functions_and_converts_tool_calls(monke
 
     assert observed["model"] == "llama3.1:8b"
     assert observed["host"] == "http://127.0.0.1:11434"
-    assert observed["tools"] == [LOCAL_TOOLS["file_search"].coroutine]
+    assert observed["tools"] == tools
     assert observed["messages"] == [
         {"role": "system", "content": "system"},
         {"role": "user", "content": "search notes"},
@@ -143,6 +143,27 @@ def test_ollama_completion_passes_python_functions_and_converts_tool_calls(monke
         "name": "file_search",
         "arguments": "{\"query\": \"notes\"}",
     }
+
+
+def test_ollama_receives_document_tool_names_and_parameters(monkeypatch):
+    observed = {}
+
+    class FakeOllamaClient:
+        def __init__(self, host):
+            pass
+
+        def chat(self, model, messages, tools):
+            observed["tools"] = tools
+            return SimpleNamespace(message=SimpleNamespace(content="ok", tool_calls=[]))
+
+    monkeypatch.setattr("ollama.Client", FakeOllamaClient)
+    schemas = local_tool_schemas()
+    llm_functions._ollama_completion(
+        [{"role": "user", "content": "Создай PDF"}], schemas, "test-model", "http://localhost:11434"
+    )
+    document = next(tool["function"] for tool in observed["tools"]
+                    if tool["function"]["name"] == "document_crud")
+    assert {"operation", "path", "markdown"} <= set(document["parameters"]["properties"])
 
 
 def test_ollama_chat_uses_client_with_messages(monkeypatch):

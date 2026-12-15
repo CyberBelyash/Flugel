@@ -1,40 +1,36 @@
-# Абстракции окружений и обработчики
+# Общие контракты окружений
 
-Этот пакет задаёт контракт взаимодействия ядра Flugel с подключаемыми средами: файловой системой, приложениями, календарями и другими инструментами. Здесь находятся структуры данных, абстрактный интерфейс среды и базовые обработчики входящих/исходящих данных.
+Пакет описывает формат запросов к средам и обработчики входных данных. Router использует эти классы перед отправкой запроса в целевой сервис.
 
-## Состав
+## Файлы
 
-- `environment_abstractions.py` — `EnvironmentData` и `AbstractEnvironment`.
-- `environment_handlers.py` — общий handler и специализации для LLM, файлов, веб-поиска и памяти.
-- `example.py` — минимальная среда `EchoEnvironment`, реализующая контракт.
+| Файл | Назначение |
+| --- | --- |
+| `environment_abstractions.py` | `EnvironmentData` хранит `source`, `action`, `payload` и необязательный `context`. `AbstractEnvironment` задаёт интерфейс среды. |
+| `environment_handlers.py` | `EnvironmentDataHandler` определяет методы `validate` и `process`. Специализации проверяют и нормализуют запросы. |
+| `example.py` | Пример реализации среды Echo и передачи данных через контракт. |
 
-## Контракт данных
+## Обработчики
 
-`EnvironmentData` содержит:
+- `DefaultEnvironmentHandler` проверяет базовые поля, приводит имена источника и действия к единому виду и распознаёт псевдонимы.
+- `LLMEnvironmentHandler` принимает список сообщений с ролями user и assistant либо пару system_prompt и user_prompt.
+- `FileEnvironmentHandler` проверяет имя операции файлового CRUD.
+- `WebSearchEnvironmentHandler` требует непустой запрос и удаляет пробелы по краям.
+- `MemoryEnvironmentHandler` проверяет операции add, search и delete и обязательные поля text, query или id.
 
-| Поле | Тип | Значение |
-| --- | --- | --- |
-| `source` | `str` | Имя среды или backend-сервиса |
-| `action` | `str` | Действие, которое требуется выполнить |
-| `payload` | `dict[str, Any]` | Параметры действия |
-| `context` | `dict[str, Any] \| None` | Необязательный контекст пользователя/сессии |
+## Использование
 
-Каждая реализация `AbstractEnvironment` предоставляет `execute(data)`, `get_capabilities()` и `is_available()`. Исполняющая среда возвращает результат в той же структуре `EnvironmentData`.
+Импортируйте классы из корня проекта. Сначала вызовите `validate`, затем `process`. Router выбирает обработчик по паре источника и действия.
 
-`DefaultEnvironmentHandler` проверяет обязательные поля, нормализует `source` и `action` и копирует payload/context. `LLMEnvironmentHandler` принимает либо `system_prompt`/`user_prompt`, либо последовательность сообщений с ролями `user` и `assistant`. Остальные специализированные обработчики проверяют файловые операции, поисковый запрос и операции памяти.
+```python
+from Flugel_abstract_classes_interfases_handlers.environment_abstractions import EnvironmentData
+from Flugel_abstract_classes_interfases_handlers.environment_handlers import DefaultEnvironmentHandler
 
-## Пример
-
-Из каталога пакета выполните:
-
-```powershell
-python example.py
+data = EnvironmentData(source="flugel_llm", action="chat", payload={"user_prompt": "Привет"})
+handler = DefaultEnvironmentHandler()
+if handler.validate(data):
+    normalized = handler.process(data)
+    print(normalized.source)
 ```
 
-Пример создаёт эхо-среду, проверяет доступность и входные данные, вызывает действие и пропускает результат через `DefaultEnvironmentHandler`.
-
-Для подключения новой среды создайте класс, наследующий `AbstractEnvironment`, и реализуйте все три абстрактных метода. До выполнения внешнего действия валидируйте `EnvironmentData` подходящим обработчиком.
-
-## Использование из других модулей
-
-Router применяет эти обработчики для нормализации входа `/route` перед маршрутизацией. Пакет не запускает сервис самостоятельно и не содержит сетевых/LLM-клиентов.
+Этот пример проверяет общий контракт. Для запроса к LLM используйте `LLMEnvironmentHandler`, который дополнительно проверяет содержимое payload.

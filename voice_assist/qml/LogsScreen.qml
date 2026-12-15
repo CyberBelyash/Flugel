@@ -30,20 +30,10 @@ Item {
                     font.pixelSize: 16
                     font.bold: true
                 }
-                Button {
+                ActionButton {
+                    objectName: "logsRefresh"
                     text: "Обновить"
                     onClicked: screen.controller.loadLogs()
-                    background: Rectangle {
-                        radius: 8
-                        color: parent.hovered ? Theme.bgPanel2 : Theme.bgDark
-                    }
-                    contentItem: Label {
-                        text: parent.text
-                        color: Theme.textMuted
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
                 }
             }
 

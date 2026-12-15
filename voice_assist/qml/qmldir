@@ -1,4 +1,7 @@
 singleton Theme 1.0 Theme.qml
+ActionButton 1.0 ActionButton.qml
+TreeIcon 1.0 TreeIcon.qml
+DarkComboBox 1.0 DarkComboBox.qml
 MainScreen 1.0 MainScreen.qml
 ApplicationsScreen 1.0 ApplicationsScreen.qml
 DocumentsScreen 1.0 DocumentsScreen.qml

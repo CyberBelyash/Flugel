@@ -98,17 +98,15 @@ def _ollama_completion(
         if not isinstance(name, str) or not name:
             raise ValueError("Ollama tool schema is missing a function name")
         function_names.append(name)
-    client_tools = []
     for name in function_names:
         local_tool = LOCAL_TOOLS.get(name)
         if local_tool is None or local_tool.coroutine is None:
             raise ValueError(f"No local Python function is registered for tool {name!r}")
-        client_tools.append(local_tool.coroutine)
 
     response = Client(host=base_url).chat(
         model=model,
         messages=_ollama_messages(messages),
-        tools=client_tools,
+        tools=tools,
     )
     response_message = response.message
     tool_calls = [

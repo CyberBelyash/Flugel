@@ -8,6 +8,16 @@ from voice_assist.desktop_controller import DesktopController
 from voice_assist.desktop_controller import _chat_context_messages
 
 
+def test_document_confirmation_is_preserved_in_model_context():
+    messages = [{"role": "assistant", "content": "Подтвердите удаление", "tool_outputs": [{
+        "function": "document_crud", "arguments": {"path": "report.pdf"},
+        "output": {"requires_confirmation": True, "confirmation_token": "abc"},
+    }]}]
+    context = _chat_context_messages(messages)
+    assert "report.pdf" in context[-1]["content"]
+    assert '"confirmation_token": "abc"' in context[-1]["content"]
+
+
 def test_tool_outputs_stay_on_history_messages_but_out_of_model_context():
     history = [
         {"role": "user", "content": "Find a file"},

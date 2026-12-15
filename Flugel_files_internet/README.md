@@ -1,92 +1,91 @@
-# Files, Web и векторная память
+# Files/Internet
 
-`Flugel_files_internet` предоставляет инструменты, которые Router публикует для LLM: CRUD внутри текущего workspace, семантический поиск файлов, веб-поиск с извлечением страниц и долговременную память на ChromaDB.
-
-## Компоненты
-
-- `modules/file_crud` — список, чтение, запись, добавление, поиск, информация о файлах, создание каталогов, перемещение и удаление.
-- `modules/web` — провайдеры DDGS и Jiro, загрузка HTTP/HTTPS-страниц, извлечение текста через Trafilatura, необязательный Redis-кэш.
-- `modules/vector_db` — добавление, поиск и удаление документов через ChromaDB и Sentence Transformers.
-- `core/tool_registry.py` — схемы инструментов для LLM и единая диспетчеризация.
-- `core/bootstrap.py` — создание реестра, Redis-кэша, sandbox, WebModule и VectorDB.
-- `service.py` — HTTP API для инструментов.
+FastAPI-сервис на порту 8003 предоставляет файловые операции, поиск по рабочему пространству, веб-инструменты, векторную память и генерацию PDF/DOCX. Router получает схемы через `GET /tools` и вызывает инструменты по HTTP.
 
 ## Запуск
 
-Из корня установите зависимости, затем запустите службу в окружении `flugel`:
+Из корня проекта в окружении `flugel`
 
 ```powershell
 conda activate flugel
-python -m pip install -r requirements.txt
+$env:FLUGEL_WORKSPACE_ROOT = (Resolve-Path .).Path
 Set-Location Flugel_files_internet
 python -m uvicorn service:app --host 127.0.0.1 --port 8003
 ```
 
-В общем запуске используйте `start.bat`. Сервис по умолчанию выбирает `ddgs`; `FLUGEL_WEB_SEARCH_PROVIDER=jiro` направляет запросы в Jiro по адресу `http://localhost:8000`. Веб-поиск и загрузка страниц требуют доступа к сети. Redis необязателен: при недоступности приложение продолжает без веб-кэша. Векторная модель может скачиваться при первом старте.
+Для обычной работы используйте [start.bat](../start.bat). Корень файловых операций задаётся через `FLUGEL_WORKSPACE_ROOT`. При самостоятельном запуске без переменной используется текущий каталог процесса. OpenAPI доступен на `http://127.0.0.1:8003/docs`.
+
+## Модули
+
+| Файл или каталог | Назначение |
+| --- | --- |
+| `service.py` | HTTP-маршруты, жизненный цикл реестра, выдача схем инструментов. |
+| `core/bootstrap.py` | Создаёт sandbox, Redis-кэш, веб-модуль, ChromaDB и индекс файлов. |
+| `core/tool_registry.py` | Хранит схемы и экземпляры инструментов, передаёт параметры нужному модулю. |
+| `core/schemas.py` | Общие модели результата операции и решения маршрутизатора. |
+| `modules/file_crud/module.py` | `FileCRUD` выполняет list, read, write, append, search, info, mkdir, move, delete и confirm. Проверяет разрешённые корни и размеры. |
+| `modules/file_crud/index.py` | `WorkspaceFileIndex` индексирует текстовые файлы, ищет по эмбеддингам и формирует данные визуализации. |
+| `modules/web/module.py` | `WebModule` выполняет поиск и загрузку публичных HTTP/HTTPS-страниц, извлекает текст через Trafilatura. |
+| `modules/web/providers.py` | Провайдеры DDGS, Brave и Jiro. При запуске через сервис выбирается `FLUGEL_WEB_SEARCH_PROVIDER`, по умолчанию ddgs. |
+| `modules/redis_cache/module.py` | Обёртка Redis для необязательного кэша. При недоступности Redis сервис может работать без него. |
+| `modules/vector_db/module.py` | ChromaDB и Sentence Transformers для добавления, поиска и удаления записей памяти. |
+| `document_tools.py` | Схемы и реализация CRUD документов, формул, таблиц и отчётов из `lab1_app5.py`. |
+| `router/pattern_router.py` | Отдельный маршрутизатор правил для сценариев ядра и примеров. Основной чат использует [Flugel_router](../Flugel_router/README.md). |
+| `example.py`, `scripts/` | Демонстрации файловых, веб- и векторных операций. Скрипты могут обращаться к сети и хранилищу. |
+
+Встроенный bootstrap выбирает DDGS или Jiro по имени провайдера. Jiro ожидает отдельный сервер на `http://localhost:8000`. Класс Brave требует ключа в `WebModuleConfig` при создании модуля.
 
 ## HTTP API
 
-| Метод и путь | Назначение |
-| --- | --- |
-| `GET /health` | Проверка состояния процесса |
-| `GET /tools` | Схемы для `file_crud`, `web_search`, `web_fetch`, `memory` |
-| `POST /file/search` | Найти файл в workspace по имени и смыслу содержимого через Chroma |
-| `POST /file` | Вызов `FileCRUD.execute(params)` |
-| `POST /web/search` | Поиск и извлечение текста страниц по `query` |
-| `POST /web/fetch` | Извлечь только текст страницы по публичному HTTP(S) `url` |
-| `POST /memory` | Вызов векторной памяти через `operation` |
-| `GET /workspace/points` | Точки индекса и список элементов проводника с действиями для раскраски |
-| `POST /workspace/usage` | Обновить пути файлов из последнего model tool-call |
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| GET | `/health` | Доступность HTTP-сервиса |
+| GET | `/tools` | Схемы инструментов для OpenAI-совместимого вызова |
+| POST | `/file` | Файловая операция с полем `operation` |
+| POST | `/file/search` | Поиск по `query`, параметр `k` от 1 до 10 |
+| POST | `/web/search` | Поиск по `query` |
+| POST | `/web/fetch` | Извлечение текста страницы по `url` |
+| POST | `/memory` | `add` с text, `search` с query, `delete` с id |
+| POST | `/document/{tool_name}` | Инструмент документа и его аргументы |
+| GET | `/workspace/points` | Точки индекса для интерфейса |
+| POST | `/workspace/usage` | Отметка использованных файлов |
 
-Swagger UI доступен на `http://127.0.0.1:8003/docs`.
-
-Для точечного чтения страницы отправьте `{"url":"https://example.com/article"}` в `POST /web/fetch`. Сервис возвращает извлечённый текст, итоговый URL и его длину; приватные и локальные адреса запрещены.
-
-`GET /workspace/points` также возвращает `files`: дерево файлов и папок относительно корня workspace. Для индексированных файлов указан `action` (`nothing`, `read`, `create`, `update` или `delete`); прочие файлы показываются с действием `nothing`. Секреты и служебные каталоги, исключённые индексатором, в проводнике не отображаются.
-
-Пример поиска:
-
-```json
-{
-	"query": "последние новости о климате"
-}
-```
-
-Пример файловой операции:
-
-```json
-{
-	"operation": "list",
-	"path": "."
-}
-```
-
-Пример добавления записи в память:
-
-```json
-{
-	"operation": "add",
-	"text": "Предпочитает краткие ответы",
-	"metadata": {"kind": "preference"}
-}
-```
-
-Ответы содержат `success`, `operation`, `data` и при необходимости `error`. Для памяти используются `add`, `search` и `delete`.
-
-## Sandbox и подтверждения
-
-Bootstrap берёт корень sandbox из `FLUGEL_WORKSPACE_ROOT`; если переменная не задана — использует текущую директорию процесса. `start.bat` задаёт её как каталог, из которого вызван скрипт. FileCRUD отклоняет пути за пределами workspace. Лимиты по умолчанию — 1 MB на чтение и запись; доступные расширения можно ограничить через `SandboxConfig`.
-
-При старте индекс `flugel_workspace_files` сканирует текстовые файлы workspace; секреты и бинарные данные исключены. `file_search` возвращает абсолютный путь, фрагмент содержимого и distance. Запись/добавление синхронизируют файл, подтверждённые перемещение и удаление перестраивают индекс; чтение не изменяет Chroma. Coordinates для вкладки визуализации — детерминированная 2D-проекция embeddings.
-
-Перемещение и удаление возвращают `requires_confirmation` и токен. Для подтверждения передайте `{"operation":"confirm","confirmation_token":"..."}`. Запись существующего файла требует `overwrite: true`; удаление и перемещение не выполняются без подтверждения.
-
-## Тесты
-
-Из корня проекта:
+Пример создания документа через HTTP
 
 ```powershell
-python -m pytest Flugel_files_internet/tests
+$body = @{
+    operation = "create"
+    path = "reports/example.pdf"
+    markdown = "# Example" + [Environment]::NewLine + [Environment]::NewLine + 'Energy $E=mc^2$.'
+} | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8003/document/document_crud -Method Post -ContentType "application/json; charset=utf-8" -Body $body
 ```
 
-Тесты FileCRUD используют временный каталог, тесты веб-поиска подменяют провайдера и не требуют реального интернет-поиска.
+## Документы
+
+- `document_crud` принимает `operation`, `path` и при создании полный `markdown`. Поддерживаются create, read, update, delete и confirm.
+- Для update передайте новый `markdown` либо точные `find` и `replace`. При нескольких совпадениях нужен `replace_all=true`.
+- Delete возвращает `requires_confirmation` и `confirmation_token`. Для confirm передайте тот же путь и токен. Удаляется также файл исходника.
+- `document_formula` принимает LaTeX без знаков доллара и `display`. Возвращает фрагмент Markdown.
+- `document_table` принимает `headers`, `rows` и необязательное выравнивание столбцов.
+- `schedule_report` принимает `tasks`, `processors`, `path` и параметры расчёта. Вызывает `report_markdown` из корневого `lab1_app5.py` и создаёт PDF или DOCX.
+
+Исходник сохраняется рядом с результатом как `name.pdf.md` или `name.docx.md`. Для внешнего DOCX без актуального исходника доступна конвертация Pandoc. Из PDF извлекается текст через pypdf. OCR не выполняется. Обновление внешнего PDF требует полного Markdown. При пересборке внешнего DOCX сложное оформление может измениться.
+
+Pandoc поставляется с `pypandoc_binary`. PDF по умолчанию собирается Typst с полями из `lab1_app5.py`. Для LaTeX задайте `FLUGEL_TEX_ENGINE=xelatex` и установите совместимый XeLaTeX со шрифтом DejaVu Sans. В этом режиме используется корневой `geometry.sty`. Путь к Pandoc задаётся через `FLUGEL_PANDOC`. Изображения, встроенный HTML и произвольные команды LaTeX ограничены.
+
+## Хранение и ограничения
+
+Файловый sandbox проверяет разрешённый корень. Индекс включает текстовые файлы поддерживаемых расширений, пропускает служебные каталоги и некоторые секретные файлы. Индекс содержит до 10 000 файлов размером до 256 000 байт каждый. Исходники Markdown индексируются как текст. Векторная память и индекс используют ChromaDB. При первом запуске модель эмбеддингов может загружаться из сети.
+
+## Проверки
+
+Для тестов нужны `pytest` и `pytest-asyncio`. Установите их в окружение `flugel`, если они отсутствуют.
+
+```powershell
+python -m pip install pytest pytest-asyncio
+Set-Location Flugel_files_internet
+python -m pytest tests
+```
+
+Тесты генерации документов и интеграции Router находятся в [Flugel_router/tests](../Flugel_router/tests). Для них запускайте pytest из корня проекта. Smoke-скрипты веб-поиска и векторной базы могут обращаться к внешним ресурсам.

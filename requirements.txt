@@ -13,6 +13,7 @@ httpx>=0.25
 vosk>=0.3.45
 sounddevice>=0.4.6
 numpy>=1.24,<2.2
+scipy>=1.10
 soundfile>=0.12.1
 
 #TTS (Silero)
@@ -41,3 +42,8 @@ redis>=5.0
 
 #Утилиты
 psutil>=5.9
+
+# Markdown, PDF и DOCX
+pypandoc_binary>=1.15,<2
+pypdf>=5,<8
+typst>=0.13,<0.16

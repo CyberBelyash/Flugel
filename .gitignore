@@ -16,6 +16,7 @@ env/
 
 # Модели (большие файлы)
 models/
+voice_assist/test_recordings/
 *.pt
 *.onnx
 *.bin
